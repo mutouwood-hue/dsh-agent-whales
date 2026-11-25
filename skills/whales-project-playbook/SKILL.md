@@ -24,7 +24,8 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 `whales_propose_tasks` 提交**结构化提案**（object，lossless JSON）：
 
 - `items[]`：`key`（提案内唯一）、`title`、`description?`、`blockedByKeys?`（引用同提案内的 key）、
-  `suggestedOwner?`（只是建议——确认时不写归属）、`expectedOutput?`、`writeScopes?`（写入范围声明）。
+  `suggestedOwner?`（只是建议——确认时不写归属）、`expectedOutput?`、`writeScopes?`（写入范围声明）、
+  `worktree?` / `execRoot?`（可选落点）。任务没写 `writeScopes` 时继承提案级声明。
 - `leadSessionId` 可省略：身份以执行上下文为准，冒充会被拒。
 - 宿主校验：key 重复、`blockedByKeys` 不存在、成环——整份拒收，不是部分接受。
 - **新版本覆盖旧版本**：旧提案的确认入口随之失效；改需求就交新版，别追加。
@@ -40,6 +41,25 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
   **只能人关**，你只能发起。
 - 「已产出 ≠ 已送达」：做完了不等于对方知道了；要通报就走串门（§4），别假设。
 - 任务板与画布是**派生视图**：真相在 `projects.json` 的任务表里。
+
+### 2.1 执行器怎么读任务、怎么上报
+
+- 接到派发后先用 `whales_task_read(action="list")` 找自己的任务，再 `action="get"` 读完整描述、验收产出、写入范围、依赖和落点；不要只凭派发消息里的标题猜范围。
+- 完成后用 `whales_task_report` 上报，必须带当前 `expectedRevision`；CAS 冲突先重读再报，不强行覆盖。
+- `done` / `draft` 可写；`handed_back` / `human_action` 只能发起，不能自己关回 `done`。
+- 有 Git 提交时把 `commitTip` 一起报上，便于后续 review / merge gate 绑定 exact tip。
+
+### 2.2 Git 集成与评审
+
+- 代码任务先用 `whales_task_integrate(action="prepare")` 建独立 worktree，再在 worktree 内执行。
+- build 任务完成后由**非 owner** 的 reviewer 提交 exact-tip `clean + merge`；tip 一变必须重审。
+- artifact 任务只能由人在项目 UI 验收，agent 不能自验；survey 必须零 diff。
+- merge/rebase/teardown 只有项目主会话能做；遇到 gate 拒绝按结构化原因修复，不绕过。
+
+### 2.3 外部 Source 与经验库
+
+- `whales_source_read` 只看候选与健康度；外部事件不会自动建任务，必须转成提案并让人确认。
+- `whales_experience` 维护项目经验；普通成员只能读写自己创建或最近更新的记录，不写跨项目全局记忆。
 
 ## 3. 画布：只读
 
@@ -103,7 +123,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 - **不创建 / 不归档项目**，不删画布节点，不改别人的对话简报。
 - **不代替用户确认提案**：提案的价值就在于人看过。
 - **不自动发消息代替用户行事**：串门是你以 agent 身份说话，来源会如实标 `agent-message`。
-- 执行器 preset（`dsh-agent-whales-worker`）是**执行 Session 专用**，不供手动选择；
+- 执行器 preset（新会话用 `dsh-agent-whales-worker-v2`，旧名 `dsh-agent-whales-worker` 仅兼容历史会话）是**执行 Session 专用**，不供手动选择；
   用户自己的会话仍用官方 `standard`。
 
 ## 7. 一页流程
@@ -113,7 +133,11 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
    ↓
 派活：whales_propose_tasks（结构化、带依赖与写入范围）→ 等人在画布确认
    ↓
-执行中：需要协作用 whales_visit_send（默认插话；对方离线会自动唤醒；没有关联线就让用户在画布上连）
+执行：whales_task_read 读任务 → whales_task_integrate 准备 worktree → 动手 → whales_task_report 上报
+   ↓
+集成：独立 reviewer exact-tip 评审 / artifact 人验收 → 主会话 merge/rebase/teardown
+   ↓
+协作：需要协作用 whales_visit_send（默认插话；对方离线会自动唤醒；没有关联线就让用户在画布上连）
    ↓
 复盘：whales_visit_read 加 trace:true 回放轨迹（失败在哪一步、为什么）
    ↓

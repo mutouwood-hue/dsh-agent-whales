@@ -85,3 +85,14 @@ import "./design-transfer.test.mjs";
 import "./design-edit.test.mjs";
 import "./design-build-sync.test.mjs";
 import "./design-chunk-runnable.test.mjs";
+// P1–P3：Git 集成、Source、Executor、经验库。
+import "./git-worktree.test.mjs";
+import "./integration.test.mjs";
+import "./experiences.test.mjs";
+import "./executor.test.mjs";
+import "./progress.test.mjs";
+import "./sources/core.test.mjs";
+import "./sources/workspace.test.mjs";
+import "./sources/connectors.test.mjs";
+import "./absorption-host.test.mjs";
+import "./absorption-ui.test.mjs";

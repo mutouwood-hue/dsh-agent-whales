@@ -15,7 +15,7 @@ const plugin = await import("../lib/index.js");
 const here = dirname(fileURLToPath(import.meta.url));
 process.env.DSH_AGENT_WHALES_PRESET_DIR = mkdtempSync(join(tmpdir(), "aw-slim-presets-"));
 
-const WHALES_14 = ["whales_brief_read", "whales_brief_write", "whales_canvas_inspect", "whales_design_read", "whales_design_write", "whales_e2e_report", "whales_flow_draw", "whales_flow_read", "whales_propose_tasks", "whales_prototype_draw", "whales_requirement", "whales_visit_list", "whales_visit_read", "whales_visit_send"];
+const WHALES_19 = ["whales_brief_read", "whales_brief_write", "whales_canvas_inspect", "whales_design_read", "whales_design_write", "whales_e2e_report", "whales_experience", "whales_flow_draw", "whales_flow_read", "whales_propose_tasks", "whales_prototype_draw", "whales_requirement", "whales_source_read", "whales_task_integrate", "whales_task_read", "whales_task_report", "whales_visit_list", "whales_visit_read", "whales_visit_send"];
 const REMOVED = ["whales_canvas_list", "whales_canvas_layout", "whales_canvas_link", "whales_canvas_unlink", "whales_visit_resume", "whales_visit_trace"];
 
 function assertLossless(value, label) {
@@ -92,16 +92,16 @@ async function withApp(options, run) {
     const projectId = (await app.call("POST", "/projects", { name: "瘦身项目", mainSessionId: "session-a" }, token)).body.data.project.projectId;
     await app.call("POST", `/projects/${projectId}/members`, { sessionId: "session-b" }, token);
     await app.call("POST", `/projects/${projectId}/members`, { sessionId: "session-offline" }, token);
-    return await run({ app, token, projectId, dir, as: (id) => ({ agent: { id } }) });
+    return await run({ app, token, projectId, dir, followups: app.followups, as: (id) => ({ agent: { id } }) });
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
 // ── 清单 ─────────────────────────────────────────────────────────────────────
 
-test("工具清单：恰好 14 个 whales_* 工具；被合并 / 删除的 6 个不再注册；每个工具都有 render 并返回 text block", async () => {
+test("工具清单：恰好 19 个 whales_* 工具；被合并 / 删除的 6 个不再注册；每个工具都有 render 并返回 text block", async () => {
   await withApp({}, async ({ app }) => {
     const names = Object.keys(app.tools).filter((n) => n.startsWith("whales_")).sort();
-    assert.deepEqual(names, WHALES_14);
+    assert.deepEqual(names, WHALES_19);
     for (const gone of REMOVED) assert.equal(app.tools[gone], undefined, gone + " 不应再注册");
     for (const name of names) {
       const blocks = app.tools[name].output.render({}, {});
@@ -328,6 +328,93 @@ test("所有 whales_* 工具的成功返回值都是无损 JSON（真宿主会�
     }
     assert.ok(resolved >= 10, "至少 10 次调用真的成功返回（否则这条测试是空转），实际 " + resolved);
     for (const must of ["whales_brief_read", "whales_brief_write", "whales_canvas_inspect", "whales_requirement"]) assert.ok(seen.has(must), must + " 至少成功返回过一次");
+  });
+});
+
+test("whales_task_read / report：worker 只能读写自己的任务，主会话可读全项目；CAS 与人机边界生效", async () => {
+  await withApp({}, async ({ app, token, projectId, as }) => {
+    const created = await app.call("POST", "/tasks", {
+      projectId,
+      subject: "补任务工具",
+      description: "实现任务读取与上报",
+      expectedOutput: "worker 能读任务并上报",
+      writeScopes: ["lib/**"],
+      worktree: "D:/work/task-1",
+      execRoot: "D:/work/task-1"
+    }, token);
+    assert.equal(created.body.code, 200, JSON.stringify(created.body));
+    const task = created.body.data.task;
+    assert.equal(task.expectedOutput, "worker 能读任务并上报");
+    assert.deepEqual(task.writeScopes, ["lib/**"]);
+
+    const assigned = await app.call("POST", `/tasks/${task.taskId}/commands`, {
+      projectId,
+      action: "assign",
+      owner: "session-b",
+      expectedRevision: task.revision,
+      requestId: "assign-task-tool"
+    }, token);
+    assert.equal(assigned.body.code, 200, JSON.stringify(assigned.body));
+
+    const workerList = await app.tools.whales_task_read.execute({ action: "list" }, as("session-b"));
+    assert.deepEqual(workerList.tasks.map((row) => row.taskId), [task.taskId]);
+    const mainList = await app.tools.whales_task_read.execute({ action: "list" }, as("session-a"));
+    assert.deepEqual(mainList.tasks.map((row) => row.taskId), [task.taskId]);
+    const got = await app.tools.whales_task_read.execute({ action: "get", taskId: task.taskId }, as("session-b"));
+    assert.equal(got.task.description, "实现任务读取与上报");
+    assert.equal(got.task.expectedOutput, "worker 能读任务并上报");
+    await assert.rejects(() => app.tools.whales_task_read.execute({ action: "get", taskId: task.taskId }, as("session-offline")), /\[40708\]/);
+
+    const reported = await app.tools.whales_task_report.execute({
+      taskId: task.taskId,
+      expectedRevision: got.task.revision,
+      status: "done",
+      summary: "已完成",
+      artifacts: [{ kind: "file", ref: "lib/index.js" }],
+      commitTip: "abc123"
+    }, as("session-b"));
+    assert.equal(reported.task.report.status, "done");
+    assert.equal(reported.task.report.commitTip, "abc123");
+    assert.equal(reported.task.report.bySessionId, "session-b");
+    await assert.rejects(() => app.tools.whales_task_report.execute({
+      taskId: task.taskId,
+      expectedRevision: got.task.revision,
+      status: "draft"
+    }, as("session-b")), /\[40902\]/);
+    await assert.rejects(() => app.tools.whales_task_report.execute({
+      taskId: task.taskId,
+      expectedRevision: reported.task.revision,
+      status: "done"
+    }, as("session-offline")), /\[40708\]/);
+
+    const asked = await app.tools.whales_task_report.execute({
+      taskId: task.taskId,
+      expectedRevision: reported.task.revision,
+      status: "human_action",
+      summary: "需要人确认"
+    }, as("session-b"));
+    assert.equal(asked.task.report.status, "human_action");
+    await assert.rejects(() => app.tools.whales_task_report.execute({
+      taskId: task.taskId,
+      expectedRevision: asked.task.revision,
+      status: "done"
+    }, as("session-b")), /\[40708\]/);
+  });
+});
+
+test("whales_task_report：done 触发非手动 E2E 时，执行器会收到交接", async () => {
+  await withApp({}, async ({ app, token, projectId, as, followups }) => {
+    const requirement = (await app.tools.whales_requirement.execute({ action: "create", title: "验收任务" }, as("session-a"))).requirement;
+    const created = await app.call("POST", "/tasks", { projectId, subject: "实现并验收", requirementId: requirement.reqId }, token);
+    const task = created.body.data.task;
+    await app.call("POST", `/tasks/${task.taskId}/commands`, { projectId, action: "assign", owner: "session-b", expectedRevision: task.revision, requestId: "assign-e2e" }, token);
+    const configured = await app.call("PUT", `/projects/${projectId}/e2e-config`, { driver: "tabbit-cli", executorSessionId: "session-b", baseUrl: "http://127.0.0.1:3250" }, token);
+    assert.equal(configured.body.code, 200, JSON.stringify(configured.body));
+    const got = await app.tools.whales_task_read.execute({ action: "get", taskId: task.taskId }, as("session-b"));
+    const reported = await app.tools.whales_task_report.execute({ taskId: task.taskId, expectedRevision: got.task.revision, status: "done", summary: "完成" }, as("session-b"));
+    assert.equal(reported.e2eRun.driver, "tabbit-cli");
+    assert.equal(reported.e2eRun.delivered.status, "sent");
+    assert.ok(followups.some((row) => row.to === "session-b" && /E2E 验收运行/.test(row.text)), "工具路径也必须把 E2E 运行交给执行器");
   });
 });
 

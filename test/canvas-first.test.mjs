@@ -507,7 +507,7 @@ test("提案卡：组建方案在确认前就列出将新建的对话与 preset�
   const t = loaded.plugin.__test;
   const proposal = {
     proposalId: "prop-1", version: 1, leadSessionId: "m", items: [{ key: "T1", title: "导入接口" }],
-    conversations: [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker" }, { key: "fe", title: "前端", duty: "" }],
+    conversations: [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker-v2" }, { key: "fe", title: "前端", duty: "" }],
     locked: true, confirmed: { version: 1, created: [], conversations: [{ key: "be", sessionId: "s-1" }] }
   };
   await withFetch(() => ok({ proposal }), async () => {
@@ -518,7 +518,7 @@ test("提案卡：组建方案在确认前就列出将新建的对话与 preset�
     assert.equal(banners.length, 1);
     assert.equal(banners[0].props["data-proposal-conversations"], "2");
     const text = texts(banners[0]);
-    assert.ok(text.indexOf("✓ 后端（dsh-agent-whales-worker） · 写接口") >= 0, text);
+    assert.ok(text.indexOf("✓ 后端（dsh-agent-whales-worker-v2） · 写接口") >= 0, text);
     assert.ok(text.indexOf("· 前端[proposal.conversation.defaultPreset]") >= 0, text);
     t.wbCache.reset();
   });

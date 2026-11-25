@@ -1772,7 +1772,7 @@ test("宿主 apply：服务重载（作用域释放 + 重新注入）不重复�
   host.apply(injectHost.ctx);
   flushInjected(injectHost);
   const toolCount = Object.keys(injectHost.state.tools).length;
-  assert.equal(toolCount, 15, "14 个 whales_* 工具（3 串门 + 提案 + 2 简报 + 2 流程图 + 原型 + 1 画布只读 + E2E 上报 + 需求 + 2 设计）+ show_view");
+  assert.equal(toolCount, 20, "19 个 whales_* 工具（3 串门 + 提案 + 2 简报 + 2 流程图 + 原型 + 1 画布只读 + E2E 上报 + 需求 + 3 任务 + 2 设计 + Source + 经验）+ show_view");
   assert.equal(injectHost.state.routes.length, 1);
 
   disposeInjected(injectHost);
@@ -2134,6 +2134,33 @@ describe("M6 GET /agent-whales/api/handoffs（发送记录）", () => {
     assert.deepEqual(read.body.data.entries, [], "损坏账本必须回空表");
     assert.ok(existsSync(join(h.dir, "handoffs.json")) === false, "原文件必须被备份改名");
   });
+});
+
+test("任务完成语义：report done 解锁依赖；reopen 清掉 done 并重新锁上", async () => {
+  const h = await m6Harness();
+  const projectId = await createProject(h);
+  const token = await h.token();
+  const first = await h.call("POST", "/agent-whales/api/tasks", { projectId, subject: "前置任务" }, token);
+  const second = await h.call("POST", "/agent-whales/api/tasks", { projectId, subject: "后置任务", blockedBy: [first.body.data.task.taskId] }, token);
+  const firstId = first.body.data.task.taskId;
+  const secondId = second.body.data.task.taskId;
+  assert.equal(second.body.data.task.ready, false);
+
+  const reported = await h.call("PUT", `/agent-whales/api/tasks/${firstId}/report`, { projectId, expectedRevision: 1, report: { status: "done", summary: "完成" }, bySessionId: "session-worker" }, token);
+  assert.equal(reported.body.code, 200, JSON.stringify(reported.body));
+  assert.equal(reported.body.data.task.status, "pending", "report done 不改写任务 status");
+  const unlocked = await h.call("GET", `/agent-whales/api/tasks?projectId=${projectId}`, null, token);
+  assert.equal(unlocked.body.data.tasks.find((task) => task.taskId === secondId).ready, true, "report done 也算前置完成");
+  const verified = await h.call("POST", `/agent-whales/api/tasks/${firstId}/commands`, { projectId, action: "verify", expectedRevision: reported.body.data.task.revision, requestId: "verify-done", callerSessionId: "session-a" }, token);
+  assert.equal(verified.body.code, 200, JSON.stringify(verified.body));
+  assert.ok(verified.body.data.task.verified, "先人工核对，reopen 必须能清掉它");
+
+  const reopened = await h.call("POST", `/agent-whales/api/tasks/${firstId}/commands`, { projectId, action: "reopen", expectedRevision: verified.body.data.task.revision, requestId: "reopen-done", callerSessionId: "session-a" }, token);
+  assert.equal(reopened.body.code, 200, JSON.stringify(reopened.body));
+  assert.equal(reopened.body.data.task.report.status, "draft", "reopen 必须清掉旧的 done，否则依赖仍会被误判为完成");
+  assert.equal(reopened.body.data.task.verified, undefined, "reopen 必须清掉旧的人工核对标记");
+  const relocked = await h.call("GET", `/agent-whales/api/tasks?projectId=${projectId}`, null, token);
+  assert.equal(relocked.body.data.tasks.find((task) => task.taskId === secondId).ready, false);
 });
 
 describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
@@ -2674,10 +2701,10 @@ describe("W1.5 事件台：Source 健康面板固定词表", () => {
   test("idle → ready → assessing → suppressed → noise 的递进与优先级", async () => {
     const h = await eventsHarness();
     await h.token();
-    // 空台账：四个词表 Source 全是 idle
+    // 空台账：七个词表 Source 全是 idle
     const empty = await h.call("GET", "/agent-whales/api/events/health");
     assert.equal(empty.body.code, 200, JSON.stringify(empty.body));
-    assert.deepEqual(empty.body.data.health.map((row) => row.source), ["plugin", "main-session", "workspace", "schedule"]);
+    assert.deepEqual(empty.body.data.health.map((row) => row.source), ["plugin", "main-session", "workspace", "schedule", "github", "feishu", "msp"]);
     for (const row of empty.body.data.health) {
       assert.equal(row.state, "idle", "今天没有事件 → idle");
       assert.equal(row.today, 0);
@@ -2798,7 +2825,7 @@ describe("W1.5 事件台：接线点与失败兜底", () => {
     const list = await h.call("GET", "/agent-whales/api/events");
     assert.equal(list.body.code, 200);
     assert.deepEqual(list.body.data.events, [], "损坏的事件台账回空表");
-    assert.equal(list.body.data.health.length, 4, "健康面板仍给四个词表 Source");
+    assert.equal(list.body.data.health.length, 7, "健康面板给出 plugin/main-session/workspace/schedule/github/feishu/msp 七个词表 Source");
     assert.deepEqual(list.body.data.stats, { pending: 0, today: 0, opened: 0, ignored: 0 });
   });
 });
@@ -2806,8 +2833,8 @@ describe("W1.5 事件台：接线点与失败兜底", () => {
 describe("W1 worker preset 安装器", () => {
   test("首次安装两个文件、二次 apply 不覆盖、目标已存在时不动", () => {
     const presetRoot = mkdtempSync(join(tmpdir(), "aw-preset-"));
-    const target = join(presetRoot, "dsh-agent-whales-worker");
-    const repoPreset = join(dirname(fileURLToPath(import.meta.url)), "..", "presets", "dsh-agent-whales-worker");
+    const target = join(presetRoot, "dsh-agent-whales-worker-v2");
+    const repoPreset = join(dirname(fileURLToPath(import.meta.url)), "..", "presets", "dsh-agent-whales-worker-v2");
     const previous = process.env.DSH_AGENT_WHALES_PRESET_DIR;
     process.env.DSH_AGENT_WHALES_PRESET_DIR = presetRoot;
     const bareHost = () => ({
@@ -2825,13 +2852,18 @@ describe("W1 worker preset 安装器", () => {
         readFileSync(join(repoPreset, "preset.yml"), "utf8"),
         "安装内容必须与插件自带文件一致"
       );
+      const installedComposition = readFileSync(join(target, "agent.cordis.yml"), "utf8");
       assert.equal(
-        readFileSync(join(target, "agent.cordis.yml"), "utf8"),
+        installedComposition,
         readFileSync(join(repoPreset, "agent.cordis.yml"), "utf8")
       );
+      assert.match(installedComposition, /timeoutMs: 5000/, "v2 必须给 shell provider 显式 5 秒默认超时");
+      assert.match(installedComposition, /maxTimeoutMs: 5000/, "v2 必须把 shell 超时硬钳在 5 秒");
+      assert.match(installedComposition, /waitTimeoutMs: 5000/, "v2 必须给 job_output 显式 5 秒等待预算");
+      assert.match(installedComposition, /maxWaitTimeoutMs: 5000/, "v2 必须把 job 等待硬钳在 5 秒");
       const manifest = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "package.json"), "utf8"));
-      assert.ok(manifest.files.includes("presets/dsh-agent-whales-worker/preset.yml"), "preset.yml 必须进 files");
-      assert.ok(manifest.files.includes("presets/dsh-agent-whales-worker/agent.cordis.yml"), "agent.cordis.yml 必须进 files");
+      assert.ok(manifest.files.includes("presets/dsh-agent-whales-worker-v2/preset.yml"), "preset.yml 必须进 files");
+      assert.ok(manifest.files.includes("presets/dsh-agent-whales-worker-v2/agent.cordis.yml"), "agent.cordis.yml 必须进 files");
 
       // 2) 用户改过自己的版本：再次 apply 不得覆盖
       writeFileSync(join(target, "preset.yml"), "name: 我改过的版本\n", "utf8");
@@ -2843,9 +2875,9 @@ describe("W1 worker preset 安装器", () => {
       // 3) 目标目录事先存在（哪怕是空目录）：同样整目录跳过
       const other = mkdtempSync(join(tmpdir(), "aw-preset-"));
       process.env.DSH_AGENT_WHALES_PRESET_DIR = other;
-      mkdirSync(join(other, "dsh-agent-whales-worker"), { recursive: true });
+      mkdirSync(join(other, "dsh-agent-whales-worker-v2"), { recursive: true });
       host.apply(bareHost());
-      assert.equal(existsSync(join(other, "dsh-agent-whales-worker", "preset.yml")), false, "目标已存在不得补文件");
+      assert.equal(existsSync(join(other, "dsh-agent-whales-worker-v2", "preset.yml")), false, "目标已存在不得补文件");
     } finally {
       if (previous === undefined) delete process.env.DSH_AGENT_WHALES_PRESET_DIR;
       else process.env.DSH_AGENT_WHALES_PRESET_DIR = previous;
@@ -3012,6 +3044,22 @@ describe("W2 观测：timeline 六步派生（T-13）", () => {
     const unlocked = await h.call("GET", `/agent-whales/api/tasks/${taskId}/timeline?projectId=${projectId}`);
     const unlockedPolicy = stepOf(unlocked.body, "policy");
     assert.match(unlockedPolicy.detail, new RegExp("曾被 " + blockerId + " 挡住 · 解锁于 " + completedAt));
+  });
+
+  test("被 blockedBy 挡过：report done 也解锁，解锁时间取 report.at", async () => {
+    const h = await w2Harness();
+    const projectId = await createProject(h);
+    const first = await h.call("POST", "/agent-whales/api/tasks", { projectId, subject: "前置任务" });
+    const second = await h.call("POST", "/agent-whales/api/tasks", { projectId, subject: "后置任务", blockedBy: [first.body.data.task.taskId] });
+    const blockerId = first.body.data.task.taskId;
+    const taskId = second.body.data.task.taskId;
+    const reported = await h.call("PUT", `/agent-whales/api/tasks/${blockerId}/report`, { projectId, expectedRevision: 1, report: { status: "done", summary: "完成" }, bySessionId: "session-worker" });
+    assert.equal(reported.body.code, 200, JSON.stringify(reported.body));
+    const reportAt = reported.body.data.task.report.at;
+    const unlocked = await h.call("GET", `/agent-whales/api/tasks/${taskId}/timeline?projectId=${projectId}`);
+    const policy = stepOf(unlocked.body, "policy");
+    assert.match(policy.detail, new RegExp("曾被 " + blockerId + " 挡住 · 解锁于 " + reportAt));
+    assert.doesNotMatch(policy.detail, /仍在等待/);
   });
 
   test("dispatch 三态：failed（真实派发失败）/ sent / unknown 都进 worker 步 detail", async () => {
@@ -3558,9 +3606,9 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
     assert.match(host.validateProposal({ ...base, conversations: [{ key: "be", title: "后端" }], links: [{ a: "be", b: "fe" }] }).error, /unknown link end/);
     assert.match(host.validateProposal({ ...base, conversations: Array.from({ length: 7 }, (_, i) => ({ key: "c" + i, title: "c" })) }).error, /exceeds 6/);
     assert.match(host.validateProposal({ ...base, links: [{ a: "main", b: "main" }] }).error, /two different ends/);
-    const ok = host.validateProposal({ ...base, conversations: [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker" }, { key: "fe", title: "前端" }], links: [{ a: "be", b: "fe" }] });
+    const ok = host.validateProposal({ ...base, conversations: [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker-v2" }, { key: "fe", title: "前端" }], links: [{ a: "be", b: "fe" }] });
     assert.equal(ok.error, undefined);
-    assert.deepEqual(ok.conversations, [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker" }, { key: "fe", title: "前端", duty: "" }]);
+    assert.deepEqual(ok.conversations, [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker-v2" }, { key: "fe", title: "前端", duty: "" }]);
     assert.deepEqual(ok.links, [{ a: "be", b: "fe" }]);
     assert.deepEqual(host.validateProposal(base).conversations, [], "老提案不带这两类条目照常通过");
   });
@@ -3576,9 +3624,14 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
     const projectId = await createProject(h);
     const proposal = await h.tools.whales_propose_tasks.execute({
       projectId,
-      conversations: [{ key: "be", title: "后端", duty: "写导入导出接口", agentPreset: "dsh-agent-whales-worker" }, { key: "fe", title: "前端" }],
+      conversations: [{ key: "be", title: "后端", duty: "写导入导出接口", agentPreset: "dsh-agent-whales-worker-v2" }, { key: "fe", title: "前端" }],
       links: [{ a: "be", b: "fe" }],
-      items: [{ key: "T1", title: "导入接口", suggestedOwner: "be" }, { key: "T2", title: "导入弹窗", suggestedOwner: "fe", blockedByKeys: ["T1"] }, { key: "T3", title: "验收" }]
+      writeScopes: ["src/**"],
+      items: [
+        { key: "T1", title: "导入接口", suggestedOwner: "be", expectedOutput: "导入接口可用", writeScopes: ["src/api/**"], worktree: "D:/work/t1", execRoot: "D:/work/t1" },
+        { key: "T2", title: "导入弹窗", suggestedOwner: "fe", blockedByKeys: ["T1"] },
+        { key: "T3", title: "验收" }
+      ]
     }, { agent: { id: "session-a" } });
     const stored = JSON.parse(readFileSync(join(h.dir, "proposals.json"), "utf8"))["session-a"];
     assert.equal(host.proposalView(stored).conversations.length, 2, "确认前就能看到将新建几个对话");
@@ -3588,7 +3641,7 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
 
     const confirmed = await h.call("POST", `/agent-whales/api/proposals/${proposal.proposalId}/confirm`, { leadSessionId: "session-a", version: proposal.version, requestId: "team-1" });
     assert.equal(confirmed.body.code, 200, JSON.stringify(confirmed.body));
-    assert.deepEqual(createdRequests, [{ workspaceId: "ws-main", agentPreset: "dsh-agent-whales-worker" }, { workspaceId: "ws-main" }]);
+    assert.deepEqual(createdRequests, [{ workspaceId: "ws-main", agentPreset: "dsh-agent-whales-worker-v2" }, { workspaceId: "ws-main" }]);
     assert.deepEqual(confirmed.body.data.conversations.map((row) => row.sessionId), ["session-new-1", "session-new-2"]);
     assert.equal(confirmed.body.data.failed, undefined, JSON.stringify(confirmed.body.data.failed));
     const owners = Object.fromEntries(confirmed.body.data.created.map((row) => [row.key, row.ownerSessionId]));
@@ -3603,8 +3656,14 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
     assert.equal(brief.body.data.brief.duty, "写导入导出接口", "职责写进对话简报（人代写）");
     const tasks = (await h.call("GET", `/agent-whales/api/tasks?projectId=${projectId}`)).body.data.tasks;
     const t1 = tasks.find((task) => task.subject === "导入接口");
+    const t2 = tasks.find((task) => task.subject === "导入弹窗");
     assert.equal(t1.ownerSessionId, "session-new-1");
     assert.equal(t1.status, "pending", "确认不等于开工：只指派不派发");
+    assert.equal(t1.expectedOutput, "导入接口可用", "提案项的 expectedOutput 必须落入任务");
+    assert.deepEqual(t1.writeScopes, ["src/api/**"], "任务级 writeScopes 优先");
+    assert.equal(t1.worktree, "D:/work/t1");
+    assert.equal(t1.execRoot, "D:/work/t1");
+    assert.deepEqual(t2.writeScopes, ["src/**"], "任务没写 writeScopes 时继承提案级");
 
     const again = await h.call("POST", `/agent-whales/api/proposals/${proposal.proposalId}/confirm`, { leadSessionId: "session-a", version: proposal.version, requestId: "team-2" });
     assert.equal(again.body.data.already, true);
@@ -3793,6 +3852,17 @@ describe("v2.2 波次 3：依赖线（实线）落库为 blockedBy", () => {
     assert.equal(remove.body.data.changed.length, 2);
     const cleared = (await h.call("GET", `/agent-whales/api/tasks?projectId=${projectId}`)).body.data.tasks;
     assert.deepEqual(cleared.find((task) => task.taskId === b1).blockedBy, []);
+  });
+
+  test("report done 的任务不再作为依赖前置", async () => {
+    const { h, projectId, make } = await setup();
+    const a1 = await make("已完成接口", "session-a");
+    await make("前端弹窗", "session-b");
+    const done = await h.call("PUT", `/agent-whales/api/tasks/${a1}/report`, { projectId, expectedRevision: 2, report: { status: "done", summary: "完成" }, bySessionId: "session-a" });
+    assert.equal(done.body.code, 200, JSON.stringify(done.body));
+    const add = await h.call("POST", `/agent-whales/api/projects/${projectId}/dependencies`, { from: "session-a", to: "session-b", action: "add" });
+    assert.notEqual(add.body.code, 200, "report done 的前置不能再被画进依赖");
+    assert.match(add.body.msg, /先给它们派任务/);
   });
 
   test("没有未完成任务的一端：拒绝并说明要先派任务；非成员 / 自连 / 缺 token 都拒", async () => {
