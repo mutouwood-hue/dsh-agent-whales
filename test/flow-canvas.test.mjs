@@ -231,7 +231,7 @@ test("client.flow.js：宿主 chunk 契约（自注册 id + chunk 名）、React
 
 // ── 波次 4：文件 / 外部引用节点 ─────────────────────────────────────────────
 
-test("引用节点：每个对话只展示最近 4 个文件，其余折叠成「+N」；只连画布上有的会话；标读 / 改 / @引用", () => {
+test("少量引用文件按时间平铺，只连画布上有的会话，区分读 / 改 / @引用", () => {
   const { wbReferenceNodes } = api();
   const file = (key, sessions, at) => ({ key, path: "D:/repo/" + key, at, sessions });
   const refs = {
@@ -240,23 +240,16 @@ test("引用节点：每个对话只展示最近 4 个文件，其余折叠成�
       file("b.go", { s1: { read: 3, write: 0, ref: 0, at: 8 }, ghost: { read: 1, write: 0, ref: 0, at: 8 } }, 8),
       file("c.go", { s1: { read: 0, write: 0, ref: 1, at: 7 } }, 7),
       file("d.go", { s1: { read: 1, write: 0, ref: 0, at: 6 } }, 6),
-      file("e.go", { s1: { read: 1, write: 0, ref: 0, at: 5 } }, 5),
-      file("f.go", { s1: { read: 1, write: 0, ref: 0, at: 4 } }, 4),
       file("only-ghost.go", { ghost: { read: 1, write: 0, ref: 0, at: 99 } }, 99)
     ],
     links: [{ url: "https://app.notion.com/p/prd", kind: "notion", sessions: ["s1", "ghost"] }, { url: "https://x.feishu.cn/docx/1", kind: "feishu", sessions: [] }]
   };
   const graph = wbReferenceNodes(refs, ["s1", "m"], { startY: 100 });
-  const files = graph.nodes.filter((node) => node.kind === "file" && !node.fold);
-  assert.deepEqual(files.map((node) => node.title), ["a.go", "b.go", "c.go", "d.go"], "最近 4 个，按时间倒序；画布上没有的会话碰的文件不出现");
+  const files = graph.nodes.filter((node) => node.kind === "file");
+  assert.deepEqual(files.map((node) => node.title), ["a.go", "b.go", "c.go", "d.go"], "按时间倒序；画布上没有的会话碰的文件不出现");
   assert.equal(graph.nodes.find((node) => node.kind === "file-group").y, 100);
-  assert.equal(files[0].y, 148, "分类标题占用 48px");
+  assert.ok(files.every((node) => node.y > 144), "扇形卡片在分类标题下面");
   assert.equal(files[0].sub, "D:/repo");
-  const fold = graph.nodes.find((node) => node.fold);
-  assert.equal(fold.count, 2);
-  assert.equal(fold.id, "file:+code");
-  const marks = Object.fromEntries(graph.edges.filter((edge) => edge.a.startsWith("file:D")).map((edge) => [edge.a, edge.reason]));
-  assert.equal(marks["file:a.go"], undefined);
   const byTitle = Object.fromEntries(graph.edges.map((edge) => [edge.a, edge]));
   assert.equal(byTitle["file:a.go"].reason, "file-write", "又读又改记为改过");
   assert.equal(byTitle["file:b.go"].reason, "file-read");
@@ -268,7 +261,7 @@ test("引用节点：每个对话只展示最近 4 个文件，其余折叠成�
   assert.deepEqual(wbReferenceNodes(undefined, ["s1"]), { nodes: [], edges: [] });
 });
 
-test("引用连线：文件 → 对话用上下文粗管，标「读过 / 改过 / @引用」，不可选", () => {
+test("引用连线：文件 → 对话标「读过 / 改过 / @引用」，不可选", () => {
   const { wbFlowEdges } = api();
   const nodes = [{ id: "file:a", kind: "file", x: 24, y: 24, w: 220, h: 72 }, { id: "s1", kind: "agent", x: 800, y: 24, w: 200, h: 148 }];
   const specs = wbFlowEdges([{ a: "file:a", b: "s1", reason: "file-write" }, { a: "file:a", b: "s1", reason: "file-write" }], nodes, [], (key) => "[" + key + "]");

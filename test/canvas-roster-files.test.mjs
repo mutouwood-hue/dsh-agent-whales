@@ -8,35 +8,64 @@ const file = (name, at, sessions = { main: { read: 1, at } }) => ({ key: name, p
 test("文件分类：代码与配置、MD 与需求文档、图片和数据；大小写与 Windows 路径兼容", () => {
   const { wbFileCategory: category } = loadPlugin().plugin.__test;
   for (const name of ["a.PY", "src\\main.TSX", "package.json", "Dockerfile", "requirements-dev.txt", "Makefile", ".env.local", "需求.py"]) assert.equal(category(name), "code", name);
-  for (const name of ["PRD.MD", "notes.markdown", "需求说明.docx", "review.PDF", "README", "验收标准.txt", "需求表.xlsx"]) assert.equal(category(name), "documents", name);
+  for (const name of ["PRD.MD", "notes.markdown", "需求说明.docx", "review.PDF", "README", "验收标准.txt", "需求表.xlsx", "docs/decisions/ADR001"]) assert.equal(category(name), "documents", name);
   for (const name of ["mockup.png", "data.csv", "weights.bin", "unknown", ""]) assert.equal(category(name), "other", name);
 });
 
-test("分类配额分别计算，代码多时不会挤掉 MD；共享文件计数不重复", () => {
+test("五个文件切换成一个文件盒；小组仍按扇形平铺并保留各文件连线", () => {
   const { wbReferenceNodes } = loadPlugin().plugin.__test;
-  const refs = { files: [...Array.from({ length: 6 }, (_, i) => file("script" + i + ".py", 100 - i)), file("PRD.md", 2, { main: { read: 1, at: 2 }, child: { ref: 1, at: 1 } }), file("验收.md", 1), file("外部.py", 200, { other: { read: 1 } })] };
+  const codes = Array.from({ length: 5 }, (_, i) => file("script" + i + ".py", 100 - i));
+  const refs = { files: [...codes, file("PRD.md", 2, { main: { read: 1, at: 2 }, child: { ref: 1, at: 1 } }), file("验收.md", 1), file("外部.py", 200, { other: { read: 1 } })] };
   const graph = wbReferenceNodes(refs, ["main", "child"]);
   const headers = graph.nodes.filter((node) => node.kind === "file-group");
-  assert.deepEqual(headers.map((node) => [node.category, node.count]), [["code", 6], ["documents", 2]]);
-  assert.equal(graph.nodes.filter((node) => node.kind === "file" && !node.fold && node.category === "code").length, 4);
+  assert.deepEqual(headers.map((node) => [node.category, node.count]), [["code", 5], ["documents", 2]]);
+  assert.deepEqual(headers[0].tray.map((node) => node.title), codes.map((node) => node.key));
+  assert.equal(graph.nodes.filter((node) => node.kind === "file" && node.category === "code").length, 0);
   assert.deepEqual(graph.nodes.filter((node) => node.category === "documents" && node.kind === "file").map((node) => node.title), ["PRD.md", "验收.md"]);
-  assert.equal(graph.nodes.find((node) => node.fold).count, 2);
   assert.equal(graph.nodes.filter((node) => node.id === "file:PRD.md").length, 1);
   assert.equal(graph.edges.filter((edge) => edge.a === "file:PRD.md").length, 2);
+  assert.equal(graph.edges.filter((edge) => edge.a === "files:code").length, 1);
   assert.ok(!graph.nodes.some((node) => node.id === "file:外部.py"));
+  const fan = wbReferenceNodes({ files: codes.slice(0, 4) }, ["main"]).nodes.filter((node) => node.kind === "file");
+  assert.equal(fan.length, 4);
+  assert.ok(fan[0].x < fan[3].x && fan[0].tilt < 0 && fan[3].tilt > 0);
 });
 
-test("单独收起分类和展开较早文件，其他类别和文件连线保持一致", () => {
+test("收起文件盒只占标题高度，下面的文档和外部链接随即上移", () => {
   const { wbReferenceNodes } = loadPlugin().plugin.__test;
-  const refs = { files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("需求.md", 1)] };
+  const refs = { files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("需求.md", 1)],
+    links: [{ url: "https://example.com/docs", sessions: ["main"] }] };
   const collapsed = wbReferenceNodes(refs, ["main"], { collapsed: { code: true } });
+  const expanded = wbReferenceNodes(refs, ["main"]);
   assert.equal(collapsed.nodes.filter((node) => node.kind === "file" && node.category === "code").length, 0);
   assert.equal(collapsed.nodes.find((node) => node.id === "files:code").count, 6);
-  assert.ok(collapsed.nodes.some((node) => node.id === "file:需求.md"));
-  assert.ok(!collapsed.edges.some((edge) => edge.a.startsWith("file:code")));
-  const expanded = wbReferenceNodes(refs, ["main"], { expanded: { code: true } });
-  assert.equal(expanded.nodes.filter((node) => node.kind === "file" && node.category === "code").length, 6);
-  assert.ok(!expanded.nodes.some((node) => node.fold));
+  for (const id of ["files:documents", "file:需求.md", "files:links"]) {
+    assert.equal(expanded.nodes.find((node) => node.id === id).y - collapsed.nodes.find((node) => node.id === id).y, 263);
+  }
+  assert.equal(collapsed.edges.find((edge) => edge.a === "files:code").reason, "file-read");
+});
+
+test("文件盒本地搜索支持路径和主题词，切换筛选和选择文件使用同一份引用", () => {
+  const { shim, mount } = createMount({ effects: true });
+  const { wbReferenceNodes, wbSearchReferences, WbFileTray } = loadPlugin({ react: shim }).plugin.__test;
+  const refs = { files: [
+    file("src/approval/idempotency.ts", 5), file("tests/approval/approval-retry.test.ts", 4),
+    file("src/pages/approval/ApprovalDetail.tsx", 3), file("config/permissions.yml", 2), file("src/api/routes.ts", 1)
+  ] };
+  const rows = wbReferenceNodes(refs, ["main"]).nodes[0].tray;
+  assert.deepEqual(wbSearchReferences(rows, "重试", "all").map((row) => row.title), ["idempotency.ts", "approval-retry.test.ts"]);
+  assert.deepEqual(wbSearchReferences(rows, "SRC\\API 路由", "all").map((row) => row.title), ["routes.ts"]);
+  const opened = [];
+  const view = mount(WbFileTray, { files: rows, category: "code", onPick: (id) => opened.push(id) });
+  const find = (predicate) => { let hit; walk(view.tree, (node) => { if (predicate(node)) hit = node; }); return hit; };
+  assert.match(view.tree.props.className, /nowheel/);
+  find((node) => node.type === "input").props.onChange({ target: { value: "重试" } });
+  view.rerender();
+  find((node) => node.type === "button" && node.props.children === "测试").props.onClick();
+  view.rerender();
+  assert.equal(find((node) => node.props?.role === "status").props.children, "显示 1 / 5 个文件");
+  find((node) => node.props?.className === "daw-wb-file-row").props.onClick({ stopPropagation() {} });
+  assert.deepEqual(opened, ["file:tests/approval/approval-retry.test.ts"]);
 });
 
 test("画布节点合并实时子 agent，不重复登记成员，并保留运行态和父子地址", () => {
@@ -54,7 +83,7 @@ test("画布节点合并实时子 agent，不重复登记成员，并保留运�
   assert.equal(JSON.stringify(project), before);
 });
 
-test("画布实时补齐子 agent、孙 agent，父子线只读，文件分类可点击收起和展开", async () => {
+test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow 已测量位置", async () => {
   installDocumentStub();
   const { shim, mount } = createMount({ effects: true });
   let roster = [{ sessionId: "main", title: "主线", live: true }];
@@ -65,6 +94,7 @@ test("画布实时补齐子 agent、孙 agent，父子线只读，文件分类�
     if (path === "/sessions") return ok({ sessions: [{ sessionId: "main", live: true }] });
     if (path === "/projects/p1/agents") return ok({ sessions: roster });
     if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1)] });
+    if (path === "/canvas?projectId=p1") return ok({ nodes: { "files:documents": { x: 24, y: 980 } }, elements: [] });
     return ok({ nodes: {}, elements: [], tasks: [], members: [] });
   } });
   const api = loaded.plugin.__test;
@@ -85,18 +115,21 @@ test("画布实时补齐子 agent、孙 agent，父子线只读，文件分类�
     assert.deepEqual(opened, [["child", "main"]]);
     assert.equal(child.data.canConnect, false);
     assert.equal(view.flow().edges.filter((edge) => edge.data?.kind === "subagent" && edge.selectable === false).length, 2);
+    const yOf = (id) => view.flow().nodes.find((node) => node.id === id).position.y;
+    assert.ok(yOf("files:documents") < 980);
+    const beforeCollapse = yOf("file:PRD.md");
+    view.flow().onNodesChange([]);
+    await view.settle();
     const header = view.flow().nodes.find((node) => node.id === "files:code");
     header.data.el.props.children[0].props.onClick({ stopPropagation() {} });
     await view.settle();
-    assert.ok(!view.flow().nodes.some((node) => node.id === "file:code0.py"));
-    assert.ok(view.flow().nodes.some((node) => node.id === "file:PRD.md"));
+    assert.equal(beforeCollapse - yOf("file:PRD.md"), 263);
+    assert.equal(view.flow().nodes.find((node) => node.id === "files:code").data.el.props.children[1].props.hidden, true);
     view.flow().nodes.find((node) => node.id === "files:code").data.el.props.children[0].props.onClick({ stopPropagation() {} });
     await view.settle();
-    const folded = view.flow().nodes.find((node) => node.id === "file:+code");
-    let expand;
-    walk(folded.data.el, (node) => { if (node.props?.children === "展开其余 2 个文件") expand = node; });
-    assert.ok(expand); expand.props.onClick({ stopPropagation() {} }); await view.settle();
-    assert.ok(view.flow().nodes.some((node) => node.id === "file:code5.py"));
+    assert.equal(yOf("file:PRD.md"), beforeCollapse);
+    const tray = view.flow().nodes.find((node) => node.id === "files:code").data.el.props.children[1].props.children;
+    assert.equal(tray.props.files.at(-1).id, "file:code5.py");
     assert.ok(!calls.some((call) => call.init?.method && call.init.method !== "GET"), "实时名册和分组操作不写项目");
     roster = [roster[0]];
     for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();

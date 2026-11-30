@@ -1,0 +1,308 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { analyzeDraftIntents, cleanHistoryFlow, deliveredDraftKinds } from "../lib/proactive.js";
+import * as plugin from "../lib/index.js";
+import { createMount, loadPlugin, walk } from "./harness.mjs";
+
+const user = (seq, text) => ({ type: "user/message", seq, data: { source: { kind: "user" }, content: [{ type: "text", text }] } });
+const assistant = (seq, text) => ({ type: "assistant/message", seq, data: { message: { content: [{ type: "text", text }] } } });
+const close = (seq, kind = "completed") => ({ type: "turn/end", seq, data: { reason: { kind } } });
+const header = { type: "request/header", seq: 1, data: { header: { config: { provider: "test-route", model: "test-model" } } } };
+
+async function boot() {
+	const directory = mkdtempSync(join(tmpdir(), "whales-proactive-"));
+	plugin.setProposalStorePathForTests(join(directory, "proposals.json"));
+	plugin.setProjectStorePathForTests(join(directory, "projects.json"));
+	plugin.resetDesignServiceForTests();
+	const events = [header, user(2, "我们先梳理审批过程，为什么现在不能补材料？"), assistant(3, "现状是驳回后只能新建申请，这里需要确认能否重提。"), close(4)];
+	const listeners = new Set();
+	const disposers = [];
+	const calls = [];
+	let route;
+	let modelOutput;
+	const services = {
+		webServer: { register(definition) { route = definition; return () => {}; } },
+		sessionQuery: { async readSession(id) { assert.equal(id, "session-a"); return { events }; } },
+		llm: { async *stream(request) {
+			calls.push(request);
+			const output = await modelOutput;
+			if (output) yield { type: "text-delta", text: JSON.stringify(output) };
+			yield { type: "finish", reason: { kind: "stop" } };
+		} }
+	};
+	const presetDir = process.env.DSH_AGENT_WHALES_PRESET_DIR;
+	process.env.DSH_AGENT_WHALES_PRESET_DIR = join(directory, "presets");
+	try {
+		plugin.apply({
+			get: (name) => services[name],
+			on(name, listener) {
+				if (name === "session/event") listeners.add(listener);
+				return () => listeners.delete(listener);
+			},
+			effect(run) { const dispose = run(); if (typeof dispose === "function") disposers.push(dispose); },
+		}, { viewDir: directory });
+	} finally {
+		if (presetDir === undefined) delete process.env.DSH_AGENT_WHALES_PRESET_DIR;
+		else process.env.DSH_AGENT_WHALES_PRESET_DIR = presetDir;
+	}
+	const server = createServer((req, res) => {
+		Promise.resolve(route.handler(req, res)).catch((error) => {
+			res.statusCode = 500;
+			res.end(JSON.stringify({ error: error.message }));
+		});
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${server.address().port}/agent-whales/api`;
+	async function request(path, body, token) {
+		const headers = { "content-type": "application/json" };
+		if (token) headers["x-whales-token"] = token;
+		return (await fetch(base + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined })).json();
+	}
+	const token = (await request("/activity")).controlToken;
+	const status = () => request("/proactive?sessionId=session-a", undefined, token).then((response) => response.data);
+	const act = (action, extra) => request("/proactive", { sessionId: "session-a", action, ...extra }, token);
+	async function settled() {
+		for (let count = 0; count < 100; count += 1) {
+			const state = await status();
+			if (!state.busy) return state;
+			await delay(10);
+		}
+		assert.fail("background drafting did not settle");
+	}
+	return {
+		act, events, calls, directory, request, settled, token,
+		finish(event) {
+			events.push(event);
+			for (const listener of listeners) listener({ id: "session-a", header: {} }, event);
+		},
+		reply(value) { modelOutput = value; },
+		async dispose() {
+			disposers.reverse().forEach((dispose) => dispose());
+			await new Promise((resolve) => server.close(resolve));
+			rmSync(directory, { recursive: true, force: true });
+		}
+	};
+}
+
+test("local intent triage skips acknowledgement and adapts to explicit feedback", () => {
+	const real = { role: "user", text: "缓存接口需要幂等和失败重试。" };
+	const acknowledgement = { role: "user", text: "好的，收到了，谢谢！" };
+	assert.deepEqual(analyzeDraftIntents([real, acknowledgement], [acknowledgement], {}), []);
+	assert.deepEqual(analyzeDraftIntents([real], [real], {}), ["technical"]);
+	assert.deepEqual(analyzeDraftIntents([real], [real], { technical: 1 }), []);
+	assert.equal(cleanHistoryFlow({ nodes: [{ key: "fake", text: "fake", sourceMessageIds: ["m999"] }], edges: [] }, new Set(["m1"])), null);
+	const toolEvents = [
+		{ seq: 1, type: "tool/call", data: { callId: "req", name: "whales_requirement", arguments: '{"action":"update","prd":{}}' } },
+		{ seq: 2, type: "tool/result", data: { message: { toolCallId: "req" } } },
+		{ seq: 3, type: "tool/call", data: { callId: "board", name: "whales_design_write", arguments: '{"kind":"artboard"}' } },
+		{ seq: 4, type: "tool/result", data: { message: { toolCallId: "board", content: [{ type: "text", text: '没写\n{"written":false}' }] } } }
+	];
+	assert.deepEqual(deliveredDraftKinds(toolEvents, 0, 4), ["prd"]);
+});
+
+test("opening a history uses local evidence, preserves edits, and keeps per-session pause", async () => {
+	const app = await boot();
+	try {
+		assert.equal((await app.request("/proactive?sessionId=session-a")).code, 40301);
+		await app.act("open");
+		const state = await app.settled();
+		assert.deepEqual(state.artifacts.map((artifact) => artifact.kind), ["history"]);
+		assert.equal(app.calls.length, 1);
+		const historyPrompt = app.calls[0].messages[0].content[0].text;
+		assert.doesNotMatch(historyPrompt, /^## (prd|technical|design)$/m);
+		assert.equal(app.calls[0].provider, "test-route");
+		assert.deepEqual(app.calls[0].toolHistory, []);
+		assert.equal(app.calls[0].tools, undefined);
+		const graph = await app.request("/canvas?projectId=" + state.projectId);
+		const node = graph.data.elements.find((row) => row.kind === "flow" && row.data.key === "m2");
+		assert.deepEqual(node.provenance.sourceMessageIds, ["m2"]);
+		const quote = await app.request("/proactive?sessionId=session-a&source=m2", undefined, app.token);
+		assert.equal(quote.data.role, "user");
+		assert.match(quote.data.text, /审批过程/);
+		await app.act("open");
+		await app.settled();
+		assert.equal(app.calls.length, 1);
+		const edit = await app.request("/canvas/elements", { projectId: state.projectId, expectedRevision: graph.data.rev,
+			upsert: [{ ...node, data: { ...node.data, text: "保留人工修改" } }] }, app.token);
+		assert.equal(edit.code, 200, JSON.stringify(edit));
+		app.events.push(user(5, "确认采用补交后由主管审批的流程。"), assistant(6, "待确认的是重提次数。"));
+		app.finish(close(7));
+		await app.settled();
+		const newer = await app.request("/canvas?projectId=" + state.projectId);
+		assert.equal(newer.data.elements.find((row) => row.id === node.id).data.text, "保留人工修改");
+		await app.act("pause");
+		app.events.push(user(8, "请再增加一个审批分支。"), assistant(9, "这个分支走人工复核。"));
+		app.finish(close(10));
+		assert.equal((await app.settled()).paused, true);
+		assert.equal(app.calls.length, 2);
+	} finally {
+		await app.dispose();
+	}
+});
+
+test("completed turns write cited Markdown and compiled artboards, deduplicate and apply feedback", async () => {
+	const app = await boot();
+	try {
+		await app.act("open");
+		const original = await app.settled();
+		app.events.push(user(5, "产品需求：用户可以在详情页点击补交按钮，驳回后转人工。接口需要幂等和失败重试。"), assistant(6, "确认验收标准：重复提交只产生一单。界面提供补交成功和失败两种状态。"));
+		app.reply({
+			prd: { title: "审批补交", markdown: "## 验收\n重复提交只产生一单。", sourceMessageIds: ["m5", "m999"] },
+			technical: { title: "补交接口", markdown: "## 接口\n使用幂等键。", sourceMessageIds: ["m5", "m6"] },
+			design: { title: "补交详情", sourceMessageIds: ["m5"], source: "export default function Board(){return <main><h1>补交详情</h1><button>补交</button></main>}" }
+		});
+		app.finish(close(7));
+		const next = await app.settled();
+		assert.equal(next.projectId, original.projectId);
+		assert.deepEqual(next.artifacts.map((artifact) => artifact.kind).sort(), ["design", "history", "prd", "technical"]);
+		const prd = next.artifacts.find((artifact) => artifact.kind === "prd");
+		const writePrompt = app.calls[1].messages[0].content[0].text;
+		assert.match(writePrompt, /给定条件 \/ 当用户操作 \/ 则系统表现/);
+		assert.match(writePrompt, /沿着一个关键执行路径/);
+		assert.doesNotMatch(writePrompt, /以第一次读文档|以第一次接手的工程师|expectedRevision/);
+		assert.deepEqual(prd.refs, ["m5"]);
+		assert.match(prd.markdown, /只产生一单/);
+		const board = next.artifacts.find((artifact) => artifact.kind === "design");
+		const source = await app.request("/design/source?projectId=" + next.projectId + "&kind=artboard&id=" + board.id.slice(6), undefined, app.token);
+		assert.match(source.data.source, /补交详情/);
+		app.finish(close(7));
+		await app.settled();
+		assert.equal(app.calls.length, 2);
+		assert.equal((await app.act("useful", { artifactId: next.artifacts.find((artifact) => artifact.kind === "technical").id, signature: next.artifacts.find((artifact) => artifact.kind === "technical").signature })).code, 200);
+		assert.equal((await app.act("withdraw", { artifactId: prd.id, signature: prd.signature })).code, 200);
+		assert.equal((await app.act("withdraw", { artifactId: board.id, signature: board.signature })).code, 200);
+		await app.act("open");
+		const remaining = await app.settled();
+		assert.deepEqual(remaining.artifacts.map((artifact) => artifact.kind).sort(), ["history", "technical"]);
+		assert.deepEqual(JSON.parse(readFileSync(join(app.directory, "proactive.json"), "utf8")).weights, { technical: -1, prd: 1, design: 1 });
+		app.events.push(user(8, "好的，继续。"), assistant(9, "好的。"));
+		app.finish(close(10));
+		await app.settled();
+		assert.equal(app.calls.length, 2);
+		const previousTechnical = remaining.artifacts.find((artifact) => artifact.kind === "technical");
+		app.events.push(user(11, "补交接口的技术方案更新：幂等键保留 24 小时。"), assistant(12, "数据库按幂等键保留 24 小时。"));
+		app.reply({ technical: { existingId: previousTechnical.id, title: "补交接口更新", markdown: "幂等键保留 24 小时。", sourceMessageIds: ["m11"] } });
+		app.finish(close(13));
+		const updated = (await app.settled()).artifacts.filter((artifact) => artifact.kind === "technical");
+		assert.deepEqual(updated.map((artifact) => artifact.id), [previousTechnical.id]);
+		assert.match(updated[0].markdown, /24 小时/);
+		const technicalPrompt = app.calls[2].messages[0].content[0].text;
+		assert.match(technicalPrompt, /^## technical$/m);
+		assert.doesNotMatch(technicalPrompt, /^## (prd|design)$/m);
+		app.events.push(user(14, "另一个项目的技术方案，导出接口走消息队列。"), assistant(15, "队列失败后最多重试三次。"));
+		app.reply({ technical: { title: "导出接口", markdown: "导出走消息队列。", sourceMessageIds: ["m14"] } });
+		app.finish(close(16));
+		assert.equal((await app.settled()).artifacts.filter((artifact) => artifact.kind === "technical").length, 2);
+	} finally {
+		await app.dispose();
+	}
+});
+
+test("reader review uses only the chosen draft, coalesces duplicate requests and preserves its version", async () => {
+	const app = await boot();
+	try {
+		await app.act("open");
+		await app.settled();
+		app.events.push(
+			user(5, "产品需求：用户可以在详情页补交材料。补充技术方案，接口要支持幂等和失败重试。"),
+			assistant(6, "会话中的私有背景哨兵。提交失败可重试，验收标准是最终只创建一条记录。")
+		);
+		const prdMarkdown = "## 验收\n用户提交有效材料后看到成功状态。";
+		app.reply({
+			prd: { title: "补交材料", markdown: prdMarkdown, sourceMessageIds: ["m5"] },
+			technical: { title: "补交接口", markdown: "副本文档中的独立配置哨兵。", sourceMessageIds: ["m5"] }
+		});
+		app.finish(close(7));
+		const before = await app.settled();
+		const prd = before.artifacts.find((artifact) => artifact.kind === "prd");
+		const input = { artifactId: prd.id, signature: prd.signature };
+		assert.equal((await app.act("review", { ...input, signature: "a".repeat(64) })).code, 40401);
+		assert.equal(app.calls.length, 2);
+		let finishReview;
+		app.reply(new Promise((resolve) => { finishReview = resolve; }));
+		const review = app.act("review", input);
+		const duplicate = app.act("review", input);
+		await delay(25);
+		finishReview({ markdown: "可以验证成功路径。补材料失败时的可重试条件仍待明确。" });
+		const responses = await Promise.all([review, duplicate]);
+		assert.deepEqual(responses[0], responses[1]);
+		assert.equal(responses[0].code, 200);
+		assert.equal(responses[0].data.review.signature, prd.signature);
+		assert.equal(app.calls.length, 3);
+		const request = app.calls[2];
+		const prompt = request.messages[0].content[0].text;
+		assert.match(prompt, /以第一次读文档/);
+		assert.doesNotMatch(prompt, /私有背景哨兵|独立配置哨兵|沿着一个关键执行路径/);
+		assert.deepEqual(JSON.parse(prompt.split("\n").at(-1)), { kind: "prd", title: prd.title, markdown: prdMarkdown });
+		assert.deepEqual(request.toolHistory, []);
+		assert.deepEqual((await app.settled()).artifacts, before.artifacts);
+
+		const technical = before.artifacts.find((artifact) => artifact.kind === "technical");
+		app.reply({ markdown: "接口的重试边界待明确。" });
+		assert.equal((await app.act("review", { artifactId: technical.id, signature: technical.signature })).code, 200);
+		assert.match(app.calls[3].messages[0].content[0].text, /以第一次接手的工程师/);
+		assert.doesNotMatch(app.calls[3].messages[0].content[0].text, /以第一次读文档的产品/);
+
+		app.reply(new Promise((resolve) => { finishReview = resolve; }));
+		const oldReview = app.act("review", input);
+		try {
+			for (let attempts = 0; app.calls.length < 5 && attempts < 50; attempts += 1) await delay(5);
+			assert.equal(app.calls.length, 5);
+			assert.equal((await app.act("withdraw", input)).code, 200);
+		} finally {
+			finishReview({ markdown: "这份意见只适用于已撤回的草稿。" });
+		}
+		assert.equal((await oldReview).code, 40902);
+	} finally {
+		await app.dispose();
+	}
+});
+
+test("the DSH conversation dock starts analysis when a historical session opens without a command", async () => {
+	const timers = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
+	const { mount, shim } = createMount({ effects: true });
+	const requests = [];
+	const artifact = { kind: "history", id: "history-s", title: "历史沟通流程图", refs: ["m1"], signature: "revision", canWithdraw: true };
+	const prd = { kind: "prd", id: "draft:prd:s", title: "补交材料", markdown: "用户补交有效材料。", refs: ["m1"], signature: "b".repeat(64) };
+	const browser = loadPlugin({ react: shim, fetch(url, options) {
+		requests.push([url, options]);
+		if (url.endsWith("/activity")) return { controlToken: "proof" };
+		if (url.endsWith("/proactive") && JSON.parse(options.body).action === "review") {
+			return { code: 200, data: { review: { artifactId: prd.id, signature: prd.signature, markdown: "补充失败后的提示文案。" } } };
+		}
+		if (url.includes("/proactive")) return { code: 200, data: { enabled: true, artifacts: [artifact, prd], projectId: "p1" } };
+		return { code: 200, data: {} };
+	} });
+	const seats = [];
+	browser.plugin.apply({
+		effect: (run) => run(),
+		slots: { inject: (_slot, add) => add(), register: (options, component) => { seats.push({ options, component }); return () => {}; } },
+		locale: { register: () => () => {} }
+	});
+	const dock = seats.find(({ options }) => options.name === "conversation.input.dock").component;
+	try {
+		const current = mount(dock, { sessionId: "session-history" });
+		await current.settle();
+		assert.match(JSON.stringify(current.tree), /会话草稿（2）/);
+		const opens = requests.filter(([url, options]) => url.endsWith("/proactive") && options.method === "POST");
+		assert.deepEqual(opens.map(([, options]) => JSON.parse(options.body)), [{ sessionId: "session-history", action: "open" }]);
+		assert.equal(opens[0][1].headers["x-whales-token"], "proof");
+		let reviewButton;
+		walk(current.tree, (node) => { if (node.type === "button" && node.props.children === "读者评审") reviewButton = node; });
+		assert.ok(reviewButton);
+		reviewButton.props.onClick();
+		await current.settle();
+		assert.match(JSON.stringify(current.tree), /补充失败后的提示文案/);
+		assert.deepEqual(JSON.parse(requests.find(([, options]) => options.body && JSON.parse(options.body).action === "review")[1].body),
+			{ sessionId: "session-history", action: "review", artifactId: prd.id, signature: prd.signature });
+	} finally {
+		mount(() => null, {});
+		browser.plugin.__test.wbCache.reset();
+		Object.assign(globalThis, timers);
+	}
+});

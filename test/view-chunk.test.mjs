@@ -147,3 +147,24 @@ test("MiniMarkdown：不渲染 raw HTML / 链接 / 图片；列表、围栏代�
 	assert.doesNotMatch(prd, /<img/);
 	assert.match(prd, /<td>热力图<\/td>/);
 });
+
+test("文档预览组合 Mermaid、表格和双列，并保留普通代码", { skip }, () => {
+	const { lib } = loadView();
+	const React = req("react");
+	const server = req("react-dom/server");
+	const Diagram = ({ source }) => React.createElement("figure", null, source);
+	const text = [
+		"# 审批", ":::: {.columns}", "::: {.column}", "### 正常路径",
+		"```mermaid", "sequenceDiagram", "A->>B: 提交", "```", ":::",
+		"::: {.column}", "### 失败路径", "| 错误 | 结果 |", "| --- | --- |", "| 409 | 保留草稿 |", ":::", "::::",
+		"````markdown", "```mermaid", "flowchart LR", "```", "````",
+		"```mermaid", "sequenceDiagram 未完整闭合"
+	].join("\n");
+	const html = server.renderToStaticMarkup(React.createElement(lib.MiniMarkdown, { text, allowLinks: true, allowColumns: true, Diagram }));
+	assert.equal((html.match(/<figure>/g) || []).length, 1);
+	assert.match(html, /<figure>sequenceDiagram\nA-&gt;&gt;B: 提交<\/figure>/);
+	assert.match(html, /daw-md-columns.*daw-md-column.*正常路径.*daw-md-column.*失败路径/s);
+	assert.match(html, /<th>错误<\/th><th>结果<\/th>.*<td>保留草稿<\/td>/s);
+	assert.match(html, /<code>```mermaid\nflowchart LR\n```<\/code>/);
+	assert.match(html, /<code>sequenceDiagram 未完整闭合<\/code>/);
+});
