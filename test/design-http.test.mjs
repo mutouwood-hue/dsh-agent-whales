@@ -127,6 +127,28 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	await assert.rejects(write.execute({ ...artboard, styleFiles: ["../outside.css"] }, { agent }), /无法读取项目样式/);
 }, [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "image", id: "ref-1" }] } }]));
 
+test("对话交付清单保留顺序，标识同一画板的旧快照，且只返回预览所需元数据", () => withApp(async ({ app, token, projectId }) => {
+	const agent = { id: "session-a" };
+	const write = app.tools.whales_design_write;
+	const board = { kind: "artboard", artboardId: "invoice", title: "费用发票", sourceMessageIds: ["m1"],
+		source: "export default function Board(){ return <main>旧稿</main> }" };
+	await write.execute(board, { agent, callId: "old" });
+	await write.execute({ ...board, artboardId: "alternative", title: "独立方案" }, { agent, callId: "alternative" });
+	await write.execute({ ...board, source: board.source.replace("旧稿", "新稿") }, { agent, callId: "new" });
+	const url = "/design/deliveries?sessionId=session-a&callId=old&callId=missing&callId=alternative&callId=new&callId=new";
+	assert.equal((await app.call("GET", url)).status, 403);
+	const list = (await app.call("GET", url, undefined, token)).body.data;
+	assert.deepEqual(list.items, [
+		{ callId: "old", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: true },
+		{ callId: "alternative", kind: "artboard", projectId, boardId: "alternative", title: "独立方案", superseded: false },
+		{ callId: "new", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: false }
+	]);
+	const other = await app.call("GET", url.replace("session-a", "session-b"), undefined, token);
+	assert.deepEqual(other.body.data.items, []);
+	const old = (await app.call("GET", "/design/delivery?sessionId=session-a&callId=old", undefined, token)).body.data;
+	assert.match(old.boards[0].code, /旧稿/);
+}));
+
 test("聊天交付、画板和实时编译补齐内置组件包没有的图稿类", () => withApp(async ({ app, token, projectId, dir }) => {
 	const agent = { id: "session-a" };
 	const source = "import Invoice from '@project/Invoice'; export const css='.summary{gap:6px}'; export default function Board(){return <main className=\"summary mx-auto max-w-5xl grid grid-cols-[64px_minmax(0,1fr)] gap-8 bg-slate-50 md:grid-cols-2\"><Invoice /></main>}";
