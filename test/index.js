@@ -98,3 +98,4 @@ import "./sources/connectors.test.mjs";
 import "./absorption-host.test.mjs";
 import "./absorption-ui.test.mjs";
 import "./design-render.test.mjs";
+import "./proactive.test.mjs";

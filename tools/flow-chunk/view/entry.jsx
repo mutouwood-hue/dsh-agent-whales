@@ -54,7 +54,43 @@ function inline(text, keyPrefix, allowLinks) {
 	return out;
 }
 
-export function MiniMarkdown({ text, allowLinks }) {
+const codeFence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+const columnsOpen = /^ {0,3}::::\s+\{\.columns\}\s*$/;
+const columnOpen = /^ {0,3}:::\s+\{\.column\}\s*$/;
+const columnClose = /^ {0,3}:::\s*$/;
+const columnsClose = /^ {0,3}::::\s*$/;
+
+function fenceEnd(lines, start, marker) {
+	let end = start + 1;
+	while (end < lines.length) {
+		const closing = codeFence.exec(lines[end]);
+		if (closing && closing[1][0] === marker[0] && closing[1].length >= marker.length && !closing[2].trim()) break;
+		end += 1;
+	}
+	return end;
+}
+
+function readColumns(lines, start) {
+	if (!columnsOpen.test(lines[start])) return null;
+	let end = start + 1;
+	const columns = [];
+	for (let i = 0; i < 2; i += 1) {
+		while (lines[end]?.trim() === "") end += 1;
+		if (!columnOpen.test(lines[end])) return null;
+		const first = ++end;
+		while (end < lines.length && !columnClose.test(lines[end])) {
+			if (columnOpen.test(lines[end]) || columnsClose.test(lines[end])) return null;
+			const opening = codeFence.exec(lines[end]);
+			end = opening ? fenceEnd(lines, end, opening[1]) + 1 : end + 1;
+		}
+		columns.push(lines.slice(first, end).join("\n").trim());
+		end += 1;
+	}
+	while (lines[end]?.trim() === "") end += 1;
+	return columnsClose.test(lines[end]) && columns.every(Boolean) ? { columns, end } : null;
+}
+
+export function MiniMarkdown({ text, allowLinks, allowColumns, Diagram, translate }) {
 	const source = String(text == null ? "" : text).replace(/\r\n/g, "\n");
 	const blocks = [];
 	const lines = source.split("\n");
@@ -70,6 +106,13 @@ export function MiniMarkdown({ text, allowLinks }) {
 	}
 	while (index < lines.length) {
 		const line = lines[index];
+		const split = allowColumns ? readColumns(lines, index) : null;
+		if (split) {
+			blocks.push(jsx("div", { className: "daw-md-columns", children: split.columns.map((column, n) =>
+				jsx("div", { className: "daw-md-column", children: jsx(MiniMarkdown, { text: column, allowLinks, Diagram, translate }) }, n)) }, "b" + (key += 1)));
+			index = split.end + 1;
+			continue;
+		}
 		const title = heading.exec(line);
 		if (title) {
 			blocks.push(jsx("h" + Math.min(title[1].length + 1, 6), { children: inline(title[2], "h" + key, allowLinks) }, "b" + (key += 1)));
@@ -95,12 +138,15 @@ export function MiniMarkdown({ text, allowLinks }) {
 			] }, "b" + (key += 1)));
 			continue;
 		}
-		if (/^```/.test(line)) {
-			const code = [];
-			index += 1;
-			while (index < lines.length && !/^```/.test(lines[index])) { code.push(lines[index]); index += 1; }
-			index += 1;
-			blocks.push(jsx("pre", { style: { margin: "4px 0", padding: "6px 8px", overflow: "auto", borderRadius: 6, background: "var(--daw-surface-muted, #FAFBFD)", fontSize: 12 }, children: jsx("code", { children: code.join("\n") }) }, "b" + (key += 1)));
+		const opening = codeFence.exec(line);
+		if (opening) {
+			const end = fenceEnd(lines, index, opening[1]);
+			const code = lines.slice(index + 1, end).join("\n");
+			const blockKey = "b" + (key += 1);
+			index = end + 1;
+			blocks.push(Diagram && end < lines.length && /^mermaid$/i.test(opening[2].trim())
+				? jsx(Diagram, { source: code, t: translate }, blockKey + code)
+				: jsx("pre", { style: { margin: "4px 0", padding: "6px 8px", overflow: "auto", borderRadius: 6, background: "var(--daw-surface-muted, #FAFBFD)", fontSize: 12 }, children: jsx("code", { children: code }) }, blockKey));
 			continue;
 		}
 		if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
@@ -112,8 +158,9 @@ export function MiniMarkdown({ text, allowLinks }) {
 			continue;
 		}
 		if (line.trim() === "") { index += 1; continue; }
-		const para = [];
-		while (index < lines.length && lines[index].trim() !== "" && !/^```/.test(lines[index]) && !heading.test(lines[index]) && !tableHeader(index) && !/^\s*([-*]|\d+\.)\s+/.test(lines[index])) { para.push(lines[index]); index += 1; }
+		const para = [line];
+		index += 1;
+		while (index < lines.length && lines[index].trim() !== "" && !codeFence.test(lines[index]) && !heading.test(lines[index]) && !tableHeader(index) && !(allowColumns && columnsOpen.test(lines[index])) && !/^\s*([-*]|\d+\.)\s+/.test(lines[index])) { para.push(lines[index]); index += 1; }
 		const children = [];
 		para.forEach((row, n) => { if (n > 0) children.push(jsx("br", {}, "br" + n)); children.push(...inline(row, "p" + n, allowLinks)); });
 		blocks.push(jsx("p", { style: { margin: "4px 0", lineHeight: 1.55 }, children }, "b" + (key += 1)));
@@ -124,6 +171,21 @@ export function MiniMarkdown({ text, allowLinks }) {
 const UI = { t, Markdown: MiniMarkdown };
 
 export const VIEW_CSS = DEEP_VIEW_CSS + `
+.daw-document,.daw-document .daw-md{min-width:0;overflow:auto}
+.daw-document>pre,.daw-document .daw-md pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.daw-document .daw-md h2,.daw-document .daw-md h3,.daw-document .daw-md h4{margin:.85em 0 .35em;line-height:1.3}
+.daw-document .daw-md>:first-child{margin-top:0}
+.daw-document .daw-md table{width:100%;margin:8px 0;border-collapse:collapse;text-align:left}
+.daw-document .daw-md th,.daw-document .daw-md td{padding:6px 9px;border:1px solid var(--daw-border,#dce2ee);vertical-align:top}
+.daw-document .daw-md th{background:var(--daw-surface-muted,#f0f3f9);font-weight:650}
+.daw-md-columns{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.daw-md-column{flex:1 1 14rem;min-width:0;padding:9px 11px;border:1px solid var(--daw-border,#dce2ee);border-radius:8px}
+.daw-mermaid{position:relative;min-width:0;margin:9px 0}
+.daw-mermaid iframe{display:block;box-sizing:border-box;width:100%;border:1px solid var(--daw-border,#dce2ee);border-radius:10px;color-scheme:inherit}
+.daw-mermaid summary,.daw-mermaid p{color:var(--daw-text-muted,#667184);font-size:.92em}
+.daw-mermaid summary{width:fit-content;cursor:pointer;margin-top:4px}
+.daw-mermaid .daw-mermaid-scroll{margin:4px 0 0}
+.daw-mermaid pre{padding:6px 8px;border-radius:6px;background:var(--daw-surface-muted,#fafbfd);font-size:12px}
 .daw-view-node,.daw-side-node{--dv-ink:var(--daw-text,#1B2333);--dv-ink-2:var(--daw-text-secondary,#4A5468);--dv-ink-3:var(--daw-text-muted,#8A93A6);
 --dv-card:var(--daw-surface,#fff);--dv-main:var(--daw-bg,#EEF1F6);--dv-accent:var(--daw-brand,#3B55F0);--dv-green:var(--daw-ok,#22A06B);--dv-star:var(--daw-warn,#E0A018);--dv-danger:var(--daw-danger,#D64545);
 --dv-hover:color-mix(in srgb,var(--daw-text,#1B2333) 6%,transparent);--dv-active:color-mix(in srgb,var(--daw-text,#1B2333) 12%,transparent);--dv-accent-ink:#fff;

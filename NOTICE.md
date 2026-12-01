@@ -60,6 +60,10 @@
 - 许可证全文随包分发：`lib/view/LICENSE-deep-view`（Apache-2.0；再分发需保留该许可证与本节署名）
 - 侧聊（`lib/view-host.js` 的 `createSideService` 与 `SideNode`）的**思路**参考 DS Bot 的 `/side`（对话快照 + 不调工具 + 不写回原对话），代码为自写，未拷贝其实现
 
+## 文档图表
+
+- `lib/client.mermaid.js` 包含 [Mermaid Tiny](https://github.com/mermaid-js/mermaid) 的官方构建，用于在浏览器本地绘制文档图表。上游许可证和第三方声明见 `lib/LICENSE-mermaid`，构建文件内保留上游版权与许可证声明。
+
 ## 经典皮肤（像素小人）
 
 - 形象：**Martty** 的内置宠物 Liang（`liang-idle.png`、`liang-working.png`）
