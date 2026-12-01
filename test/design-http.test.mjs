@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -127,6 +127,28 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	await assert.rejects(write.execute({ ...artboard, styleFiles: ["../outside.css"] }, { agent }), /无法读取项目样式/);
 }, [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "image", id: "ref-1" }] } }]));
 
+test("对话交付清单保留顺序，标识同一画板的旧快照，且只返回预览所需元数据", () => withApp(async ({ app, token, projectId }) => {
+	const agent = { id: "session-a" };
+	const write = app.tools.whales_design_write;
+	const board = { kind: "artboard", artboardId: "invoice", title: "费用发票", sourceMessageIds: ["m1"],
+		source: "export default function Board(){ return <main>旧稿</main> }" };
+	await write.execute(board, { agent, callId: "old" });
+	await write.execute({ ...board, artboardId: "alternative", title: "独立方案" }, { agent, callId: "alternative" });
+	await write.execute({ ...board, source: board.source.replace("旧稿", "新稿") }, { agent, callId: "new" });
+	const url = "/design/deliveries?sessionId=session-a&callId=old&callId=missing&callId=alternative&callId=new&callId=new";
+	assert.equal((await app.call("GET", url)).status, 403);
+	const list = (await app.call("GET", url, undefined, token)).body.data;
+	assert.deepEqual(list.items, [
+		{ callId: "old", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: true },
+		{ callId: "alternative", kind: "artboard", projectId, boardId: "alternative", title: "独立方案", superseded: false },
+		{ callId: "new", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: false }
+	]);
+	const other = await app.call("GET", url.replace("session-a", "session-b"), undefined, token);
+	assert.deepEqual(other.body.data.items, []);
+	const old = (await app.call("GET", "/design/delivery?sessionId=session-a&callId=old", undefined, token)).body.data;
+	assert.match(old.boards[0].code, /旧稿/);
+}));
+
 test("聊天交付、画板和实时编译补齐内置组件包没有的图稿类", () => withApp(async ({ app, token, projectId, dir }) => {
 	const agent = { id: "session-a" };
 	const source = "import Invoice from '@project/Invoice'; export const css='.summary{gap:6px}'; export default function Board(){return <main className=\"summary mx-auto max-w-5xl grid grid-cols-[64px_minmax(0,1fr)] gap-8 bg-slate-50 md:grid-cols-2\"><Invoice /></main>}";
@@ -157,6 +179,41 @@ test("聊天交付、画板和实时编译补齐内置组件包没有的图稿�
 		assert.match(code, /font-size: 13px/);
 		assert.match(code, /background-color: hsl\(var\(--primary\)\)/);
 	}
+}));
+
+test("实时设计源码跟随项目当前样式包，已交付画板继续使用写入时的包", () => withApp(async ({ app, token, projectId, dir }) => {
+	const packDir = join(dir, "component-packs", "cds");
+	mkdirSync(packDir, { recursive: true });
+	const css = ":root{--cds-brand:#31539d}.cds-button{color:var(--cds-brand)}";
+	writeFileSync(join(packDir, "styles.css"), css);
+	const source = 'export default function Board(){return <button className="cds-button gap-7" style={{color:"var(--cds-brand)"}}>画板</button>}';
+	const tool = app.tools.whales_design_write;
+	const args = { kind: "artboard", artboardId: "token-board", source, sourceMessageIds: ["m1"] };
+	const agent = { id: "session-a" };
+	const initial = await tool.execute(args, { agent, callId: "before-pack-switch" });
+	assert.equal(initial.written, true);
+
+	const page = await app.call("GET", "/canvas?projectId=" + projectId, undefined, token);
+	const configured = await app.call("POST", "/canvas/elements", {
+		projectId, expectedRevision: page.body.data.rev,
+		upsert: [{ id: "library:main", kind: "library", data: { packId: "cds" } }]
+	}, token);
+	assert.equal(configured.body.code, 200);
+
+	const current = await app.call("GET", "/design/source?projectId=" + projectId + "&kind=artboard&id=token-board", undefined, token);
+	assert.equal(current.body.data.packId, "cds");
+	assert.equal(current.body.data.source, source);
+	assert.match(current.body.data.compiledCode, /@layer whales-preview-utilities/);
+	const old = await app.call("GET", "/design/delivery?sessionId=session-a&callId=before-pack-switch", undefined, token);
+	assert.equal(old.body.data.packId, "shadcn");
+	const response = await fetch(app.base + "/component-packs/cds/styles.css");
+	assert.equal(await response.text(), css);
+
+	const latest = await tool.execute({ ...args, artboardId: "current-token-board" }, { agent, callId: "after-pack-switch" });
+	assert.equal(latest.written, true);
+	assert.equal(latest.styleWarnings, undefined, "本地 CDS 的类和动态补齐的工具类都有效");
+	const delivered = await app.call("GET", "/design/delivery?sessionId=session-a&callId=after-pack-switch", undefined, token);
+	assert.equal(delivered.body.data.packId, "cds");
 }));
 
 test("流程图保存可在对话预览的版本，分支标签与用户原文安全转义", () => withApp(async ({ app, token, projectId }) => {
@@ -410,6 +467,29 @@ test("在线画布：GET /design/live 登记 + 领请求；POST /design/live/res
 	assert.equal(result.render.status, "ok");
 	assert.equal(result.render.dom.nodeCount, 12);
 	assert.equal(result.render.visual, "unavailable", "即使渲染成功也要说清拿不到图");
+}));
+
+test("在线画板把缺少的 CSS 变量回传给 agent，DOM 渲染成功仍提示样式问题", () => withApp(async ({ app, token, projectId }) => {
+	await app.call("GET", "/design/live?projectId=" + projectId, undefined, token);
+	const tool = app.tools.whales_design_write;
+	const pending = tool.execute({
+		kind: "artboard", artboardId: "missing-token", sourceMessageIds: ["m1"],
+		source: 'export default function Board(){return <main style={{color:"var(--cds-ink)"}}>审批预览</main>}'
+	}, { agent: { id: "session-a" }, callId: "missing-token-call" });
+	let requests = [];
+	for (let attempt = 0; attempt < 40 && !requests.length; attempt += 1) {
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		requests = (await app.call("GET", "/design/live?projectId=" + projectId, undefined, token)).body.data.requests;
+	}
+	assert.equal(requests.length, 1);
+	await app.call("POST", "/design/live/result", {
+		requestId: requests[0].requestId, ok: true, nodeCount: 1, missingCssVariables: ["--cds-ink", "invalid"]
+	}, token);
+	const result = await pending;
+	assert.equal(result.written, true);
+	assert.equal(result.render.status, "style-warning");
+	assert.deepEqual(result.render.missingCssVariables, ["--cds-ink"]);
+	assert.match(tool.output.render({}, result)[0].text, /样式缺少变量 --cds-ink/);
 }));
 
 test("渲染回报：画布报错时工具拿到 status=error 与错误信息", () => withApp(async ({ app, token, projectId }) => {

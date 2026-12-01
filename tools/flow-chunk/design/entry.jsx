@@ -55,8 +55,8 @@ function loadPackText(packId) {
 			return { bundle: BUILTIN_BUNDLE, styles: BUILTIN_CSS, api: null, builtin: true };
 		}
 		const [bundle, styles] = await Promise.all([
-			fetchDesign(base + "/bundle.js"),
-			fetchDesign(base + "/styles.css")
+			fetchDesign(base + "/bundle.js").catch((error) => { throw new Error("组件包「" + id + "」加载失败：" + error.message); }),
+			fetchDesign(base + "/styles.css").catch((error) => { throw new Error("组件包「" + id + "」的样式表加载失败：" + error.message); })
 		]);
 		return { bundle: bundle, styles: styles, api: null, builtin: false };
 	})();
@@ -174,8 +174,8 @@ const entityCache = new Map();
  * 20 秒是折中：够挡住一轮渲染里的重复请求，又不至于让人等太久。
  */
 const ENTITY_TTL_MS = 20 * 1000;
-function loadEntity(projectId, kind, id, token) {
-	const key = projectId + "|" + kind + "|" + id + "|" + (typeof token === "string" ? token : "");
+function loadEntity(projectId, kind, id, token, packId) {
+	const key = projectId + "|" + kind + "|" + id + "|" + (typeof token === "string" ? token : "") + "|" + (packId || "");
 	const cached = entityCache.get(key);
 	if (cached !== undefined && Date.now() - cached.at < ENTITY_TTL_MS) return cached.pending;
 	const query = "?projectId=" + encodeURIComponent(projectId) + "&kind=" + kind + "&id=" + encodeURIComponent(id);
@@ -197,20 +197,20 @@ export function invalidateEntity(projectId, kind, id) {
 }
 
 /** 取编译产物：依赖（@project/*）要先各自编译好一起传进沙箱。 */
-async function loadCompiled(projectId, kind, id, depth, token, ancestors = []) {
+async function loadCompiled(projectId, kind, id, depth, token, ancestors = [], packId) {
 	const key = kind + ":" + id;
 	if (ancestors.includes(key)) throw new Error("组件存在循环依赖：" + ancestors.concat(key).join(" → "));
-	const entity = await loadEntity(projectId, kind, id, token);
+	const entity = await loadEntity(projectId, kind, id, token, packId);
 	if (entity === null) return null;
 	const imports = entity.meta && Array.isArray(entity.meta.imports) ? entity.meta.imports : [];
-	const children = await Promise.all(imports.map((name) => loadCompiled(projectId, "component", name, depth + 1, token, ancestors.concat(key))));
+	const children = await Promise.all(imports.map((name) => loadCompiled(projectId, "component", name, depth + 1, token, ancestors.concat(key), packId)));
 	const deps = new Map();
 	for (const child of children) {
 		if (!child) throw new Error("拿不到依赖组件的编译产物");
 		for (const dep of child.deps) deps.set(dep.name, dep);
 		deps.set(child.name, { name: child.name, code: child.code });
 	}
-	return { name: id, code: entity.compiledCode || "", deps: Array.from(deps.values()), meta: entity.meta, source: entity.source };
+	return { name: id, code: entity.compiledCode || "", deps: Array.from(deps.values()), meta: entity.meta, source: entity.source, packId: entity.packId };
 }
 
 // ── 节点：组件 / 画板 ────────────────────────────────────────────────────────
@@ -427,17 +427,19 @@ function SandboxPreview(props) {
 		hostRef.current = host;
 		(async () => {
 			try {
-				const [info, compiled] = await Promise.all([
-					Promise.all([loadRuntimeText(), loadPackText(packId)]).then(([runtime, pack]) => live ? host.init({ runtime, styles: pack.styles, bundle: pack.bundle }) : { cancelled: true }),
-					snapshot || loadCompiled(projectId, kind, id, 0, token)
+				const [runtime, compiled] = await Promise.all([
+					loadRuntimeText(), snapshot || loadCompiled(projectId, kind, id, 0, token, [], packId)
 				]);
 				if (!live) return;
-				if (info && (info.timeout || info.ok === false)) { setState({ status: "error", error: info.error || "沙箱初始化失败", info: null }); return; }
-				if (!live) return;
 				if (compiled === null || compiled.code === "") {
-					setState({ status: "error", error: "拿不到编译产物（源码可能还没保存）", info: info });
+					setState({ status: "error", error: "拿不到编译产物（源码可能还没保存）", info: null });
 					return;
 				}
+				const pack = await loadPackText(compiled.packId || packId);
+				if (!live) return;
+				const info = await host.init({ runtime, styles: pack.styles, bundle: pack.bundle });
+				if (!live) return;
+				if (info && (info.timeout || info.ok === false)) { setState({ status: "error", error: info.error || "沙箱初始化失败", info: null }); return; }
 				const result = await host.render({
 					name: id,
 					code: compiled.code,
@@ -479,6 +481,9 @@ function SandboxPreview(props) {
 		state.status === "loading" ? React.createElement("div", { style: { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "#8a93a6", background: "rgba(255,255,255,.6)" } }, "沙箱渲染中…") : null,
 		state.status === "error" ? React.createElement("div", { style: { position: "absolute", left: 8, right: 8, bottom: 8, border: "1px solid #dc2626", background: "#fef2f2", color: "#991b1b", borderRadius: 8, padding: "6px 8px", fontSize: 11, fontFamily: "ui-monospace, Consolas, monospace", maxHeight: 120, overflow: "auto", whiteSpace: "pre-wrap" } }, React.createElement("span", { role: "alert" }, "渲染出错：" + String(state.error || "预览内容为空").slice(0, 400)),
 			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag nopan", style: { marginLeft: 8 }, onClick: retry }, "重新渲染")) : null,
+		state.status === "ok" && state.info?.missingCssVariables?.length ? React.createElement("div", {
+			role: "status", style: { position: "absolute", left: 8, right: 8, bottom: 8, padding: "5px 8px", borderRadius: 6, background: "#fff5df", color: "#784a09", fontSize: 11, overflowWrap: "anywhere", pointerEvents: "none" }
+		}, "样式缺少 CSS 变量 " + state.info.missingCssVariables.join("、")) : null,
 		interaction !== "view" ? React.createElement("div", { style: { position: "absolute", left: 8, top: 6, zIndex: 2, font: "11px system-ui", padding: "3px 8px", borderRadius: 999, background: "#2563eb", color: "#fff" } }, interaction === "edit" ? "直接改：点选元素" : "标注：点选元素") : null,
 		pendingPick !== null && interaction === "annotate" ? React.createElement("div", {
 			style: { position: "absolute", left: 8, right: 8, bottom: 8, zIndex: 3, background: "#fff", border: "1px solid #2563eb", borderRadius: 8, padding: "8px 10px", boxShadow: "0 8px 24px rgba(15,23,42,.18)", font: "12px system-ui" }
@@ -612,7 +617,7 @@ export function DesignComponentNode(props) {
 			})
 		) : null,
 		React.createElement("div", { className: "nodrag nowheel", style: { minHeight: 0, flex: 1, overflow: "auto" } }, React.createElement(SandboxPreview, {
-			renderRevision, projectId: projectId, kind: "component", id: name, title: title, packId: data.packId, token: (props.data && props.data.token) || props.token,
+			renderRevision, projectId: projectId, kind: "component", id: name, title: title, packId: props.data?.packId || data.packId, token: (props.data && props.data.token) || props.token,
 			entry: entry, exampleIndex: activeExample, sourceHash: data.sourceHash, width: "desktop", scale: (frameBox.width - 2) / PAGE_WIDTH.desktop, maxHeight: props.maxHeight || (frameBox.style.height ? undefined : 360),
 			mode: mode, onChanged: data.onDesignChanged
 		})), frameBox.handle
@@ -687,7 +692,7 @@ export function DesignArtboardNode(props) {
 			className: "nodrag nowheel",
 			style: props.review ? { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden", background: "var(--daw-surface-muted, #f5f6f8)" } : { flex: 1, minHeight: 0, overflow: "auto" }
 		}, React.createElement(SandboxPreview, {
-			renderRevision, projectId, kind: "artboard", id: current, title: currentTitle, packId: currentData.packId || data.packId, token,
+			renderRevision, projectId, kind: "artboard", id: current, title: currentTitle, packId: props.data?.packId || currentData.packId || data.packId, token,
 			entry: { key: current + "-0", props: {} }, sourceHash: currentData.sourceHash, width, scale,
 			onNavigate: goTo, interactive: true, mode, onChanged: props.data?.onDesignChanged || data.onDesignChanged
 		})), frameBox.handle
@@ -777,30 +782,36 @@ export function useDesignLive(projectId, token, options) {
 		frame.style.cssText = "width:1024px;height:800px;border:0";
 		hidden.appendChild(frame);
 		let host = null;
-		let initializing = null;
-		async function ensureHost() {
-			if (host !== null) return host;
-			if (initializing !== null) return initializing;
-			host = createSandboxHost(frame, { title: "whales-design-live" });
-			initializing = (async () => {
-				const [runtime, pack] = await Promise.all([loadRuntimeText(), loadPackText(opts.packId)]);
-				return host.init({ runtime: runtime, styles: pack.styles, bundle: pack.bundle });
-			})();
-			return initializing;
+		let activePackId = "";
+		async function ensureHost(packId) {
+			if (host && activePackId === packId) return;
+			host?.destroy();
+			host = null;
+			const [runtime, pack] = await Promise.all([loadRuntimeText(), loadPackText(packId)]);
+			if (!live) throw new Error("画布已关闭");
+			const next = createSandboxHost(frame, { title: "whales-design-live" });
+			host = next;
+			const info = await next.init({ runtime, styles: pack.styles, bundle: pack.bundle });
+			if (info?.ok === false || info?.timeout || info?.cancelled) {
+				next.destroy();
+				host = null;
+				throw new Error(info.error || "沙箱初始化失败");
+			}
+			activePackId = packId;
 		}
 		async function handleRequest(request) {
 			const target = request.target || {};
 			const kind = target.type === "artboard" ? "artboard" : "component";
 			const id = kind === "artboard" ? target.artboardId : target.name;
 			try {
-				await ensureHost();
-				const compiled = await loadCompiled(projectId, kind, id, 0, token);
+				invalidateEntity(projectId, kind, id);
+				const compiled = await loadCompiled(projectId, kind, id, 0, token, [], opts.packId);
 				if (compiled === null || compiled.code === "") {
 					await postResult({ requestId: request.requestId, ok: false, error: "拿不到编译产物" });
 					return;
 				}
-				const entity = await loadEntity(projectId, kind, id, token);
-				const examples = entity && entity.meta && Array.isArray(entity.meta.examples) ? entity.meta.examples : [];
+				await ensureHost(compiled.packId || opts.packId || "shadcn");
+				const examples = Array.isArray(compiled.meta?.examples) ? compiled.meta.examples : [];
 				const result = await host.render({
 					name: id,
 					code: compiled.code,
@@ -812,6 +823,7 @@ export function useDesignLive(projectId, token, options) {
 					ok: result.ok !== false,
 					error: result.error || "",
 					consoleErrors: result.consoleErrors || [],
+					missingCssVariables: result.missingCssVariables || [],
 					ms: result.ms,
 					width: result.width,
 					height: result.height,
@@ -875,10 +887,9 @@ export async function openSourceEditor(el) {
 	const kind = el.kind === "artboard" ? "artboard" : "component";
 	const id = kind === "artboard" ? data.artboardId : data.name;
 	const token = typeof el.token === "string" ? el.token : "";
-	const [entity, runtime, pack] = await Promise.all([
-		loadEntity(projectId, kind, id, token),
-		loadRuntimeText().catch(() => ""),
-		loadPackText(data.packId).catch(() => ({ styles: "", bundle: "" }))
+	const [entity, runtime] = await Promise.all([
+		loadEntity(projectId, kind, id, token, el.packId),
+		loadRuntimeText().catch(() => "")
 	]);
 
 	const overlay = document.createElement("div");
@@ -940,9 +951,15 @@ export async function openSourceEditor(el) {
 	let host = null;
 	let compiledNow = entity ? entity.compiledCode || "" : "";
 	try {
+		const pack = await loadPackText(entity?.packId || el.packId || data.packId);
 		host = createSandboxHost(previewFrame, { title: "源码预览" });
-		await host.init({ runtime: runtime, styles: pack.styles || "", bundle: pack.bundle || "" });
-	} catch (error) { statusEl.textContent = "沙箱初始化失败：" + String(error && error.message || error); }
+		const info = await host.init({ runtime, styles: pack.styles, bundle: pack.bundle });
+		if (info?.ok === false || info?.timeout) throw new Error(info.error || "沙箱初始化失败");
+	} catch (error) {
+		host?.destroy();
+		host = null;
+		statusEl.textContent = "沙箱初始化失败：" + String(error && error.message || error);
+	}
 
 	let timer = null;
 	let seq = 0;
