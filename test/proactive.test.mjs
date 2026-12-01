@@ -17,7 +17,7 @@ const claudeRoute = { ...header, data: { header: { config: { provider: "anthropi
 const capabilityWork = "我们最近表单配置、审批流配置加了很多模块和能力，也新增了一个完整的业务流配置的功能，这些暂时还不在我们的AI能力库内，你帮我综合整体然后都加到我们的AI能力库内";
 const waitForAgents = (seq) => ({ type: "tool/call", seq, data: { name: "wait_agent" } });
 
-async function boot({ fresh = false, routeHeader = header, children = [] } = {}) {
+async function boot({ fresh = false, routeHeader = header, children = [], extraServices = {}, onAssembly } = {}) {
 	const directory = mkdtempSync(join(tmpdir(), "whales-proactive-"));
 	plugin.setProposalStorePathForTests(join(directory, "proposals.json"));
 	plugin.setProjectStorePathForTests(join(directory, "projects.json"));
@@ -46,9 +46,10 @@ async function boot({ fresh = false, routeHeader = header, children = [] } = {})
 	process.env.DSH_AGENT_WHALES_PRESET_DIR = join(directory, "presets");
 	try {
 		plugin.apply({
-			get: (name) => services[name],
+			get: (name) => extraServices[name] || services[name],
 			on(name, listener) {
 				if (name === "session/event") listeners.add(listener);
+				if (name === "system-prompt/assemble") onAssembly?.(listener);
 				return () => listeners.delete(listener);
 			},
 			effect(run) { const dispose = run(); if (typeof dispose === "function") disposers.push(dispose); },
@@ -486,4 +487,96 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 		browser.plugin.__test.wbCache.reset();
 		Object.assign(globalThis, timers);
 	}
+});
+
+test("confirmed PRD, technical note and board reach a resumed conversation and a new task owner at the pinned version", async () => {
+	const variables = new Map(), contexts = new Map(), tools = new Map(), delivered = [];
+	const agents = new Map();
+	const prompt = {
+		section() {},
+		variable(name, provider) { variables.set(name, provider); },
+		context(entry) { contexts.set(entry.name, entry); }
+	};
+	let assemble;
+	const app = await boot({ extraServices: { systemPrompt: prompt,
+		tools: { register(tool) { tools.set(tool.name, tool); } },
+		agents: { get: (id) => agents.get(id), list: () => [...agents.values()] },
+		sessions: { list: () => [], get: (id) => agents.get(id)?.session }
+	}, onAssembly: (hook) => { assemble = hook; } });
+	const markers = ["保留草莓字段", "重复请求返回 K-713", "原位重试 R-419"];
+	async function modelContext(id, events) {
+		const agent = { id, session: { events } };
+		const context = { agent, scope: agent };
+		const state = { variables: Object.fromEntries([...variables].map(([key, fn]) => [key, fn(context)])) };
+		const result = await assemble(state, context, async () => state);
+		assert.equal(contexts.get("agent-whales:development").text, "{{whales_development_basis}}");
+		return result.variables.whales_development_basis;
+	}
+	try {
+		await app.act("open");
+		const { projectId } = await app.settled();
+		const post = async (url, input) => {
+			const res = await app.request(url, input, app.token);
+			assert.equal(res.code, 200, JSON.stringify(res));
+			return res.data;
+		};
+		app.events.push(user(5, "产品需求：用户可以在详情页点击补交按钮，驳回后转人工。接口需要幂等和失败重试。"), assistant(6, "确认验收标准：重复提交只产生一单。界面提供补交成功和失败两种状态。"));
+		app.reply({ prd: { title: "补交", markdown: markers[0], sourceMessageIds: ["m5"] },
+			technical: { title: "接口", markdown: markers[1], sourceMessageIds: ["m5"] },
+			design: { title: "面板", source: 'export default function Board(){return <button style={{color:"red"}}>原位重试 R-419</button>}', sourceMessageIds: ["m5"] } });
+		app.finish(close(7));
+		await app.settled();
+		const project = "/projects/" + projectId, url = project + "/development-basis";
+		const catalog = await post(url);
+		assert.equal(catalog.choices.length, 3);
+		const sources = catalog.choices.map(({ id, signature }) => ({ id, signature }));
+		const input = { action: "preview", sessionId: "session-a", sources };
+		const preview = await post(url, input);
+		assert.equal(await modelContext("session-a", [user(11, "有用")]), "");
+		const original = await modelContext("session-a", [user(12, preview.confirmPhrase)]);
+		const resumed = await modelContext("session-a", [user(14, "开始开发")]);
+		for (const text of [original, resumed]) for (const marker of markers) assert.ok(text.includes(marker), text);
+		assert.equal(await modelContext("session-new", []), "");
+		const repeated = await post(url, { ...input, action: "confirm", digest: preview.digest, expectedRevision: preview.revision });
+		assert.equal(repeated.version, 1);
+		const reqId = repeated.reqId;
+		const actor = { id: "session-new", status: "running", session: { id: "session-new" }, followup: (message) => delivered.push(message.content[0].text) };
+		agents.set(actor.id, actor);
+		await post(project + "/members", { sessionId: actor.id });
+		const proposal = await tools.get("whales_propose_tasks").execute({ projectId, items: [{ key: "dev", title: "实现补交", description: "实现并验证该任务" }] }, { agent: { id: "session-a" } });
+		const confirmed = await post("/proposals/" + proposal.proposalId + "/confirm", { leadSessionId: "session-a", version: proposal.version, requestId: "accept" });
+		const taskId = confirmed.created[0].taskId;
+		await post("/tasks/" + taskId + "/commands", { projectId, action: "assign", owner: actor.id, expectedRevision: 1, requestId: "owner" });
+		const reader = tools.get("whales_requirement");
+		const read = { action: "basis_get", taskId };
+		const tech = catalog.choices.find((row) => row.kind === "technical");
+		const canvas = await post("/canvas?projectId=" + projectId);
+		const el = canvas.elements.find((row) => row.id === tech.id);
+		await post("/canvas/elements", { projectId, expectedRevision: canvas.rev, upsert: [{ ...el, data: { ...el.data, markdown: "新版规则 V2" } }] });
+		assert.equal((await app.request(url, { ...input, reqId }, app.token)).code, 40902);
+		const latest = await post(url);
+		const next = { ...input, reqId, sources: latest.choices.map(({ id, signature }) => ({ id, signature })) };
+		const v2 = await post(url, next);
+		assert.equal((await post(url, { ...next, action: "confirm", digest: v2.digest, expectedRevision: v2.revision })).version, 2);
+		await post("/tasks/" + taskId + "/commands", { projectId, action: "dispatch", requestId: "start" });
+		assert.equal(delivered.length, 1);
+		for (const marker of [...markers, "实现并验证该任务"]) assert.ok(delivered[0].includes(marker), delivered[0]);
+		assert.doesNotMatch(delivered[0], /新版规则/);
+		assert.match(await modelContext("session-a", []), /新版规则 V2/);
+		const frozen = await reader.execute(read, { agent: actor });
+		assert.equal(frozen.version, 1);
+		assert.ok(frozen.documents.some((doc) => doc.markdown === markers[1]));
+		const source = await reader.execute({ ...read, source: frozen.sources.artboards[0] }, { agent: actor });
+		assert.match(source.text, /原位重试 R-419/);
+		await assert.rejects(reader.execute(read, { agent: { id: "unrelated" } }), /40301/);
+		await assert.rejects(reader.execute({ ...read, source: "../projects.json" }, { agent: actor }), /40401/);
+		const backend = { action: "preview", reqId, sessionId: "session-a", sources: next.sources.filter((ref) => ref.id === tech.id) };
+		const docsOnly = await post(url, backend);
+		assert.deepEqual(docsOnly.boards, []);
+		assert.equal(docsOnly.documents[0].markdown, "新版规则 V2");
+		await post(url, { ...backend, action: "confirm", digest: docsOnly.digest, expectedRevision: docsOnly.revision });
+		const backendContext = await modelContext("session-a", []);
+		assert.match(backendContext, /新版规则 V2/);
+		assert.doesNotMatch(backendContext, /原位重试 R-419/);
+	} finally { await app.dispose(); }
 });

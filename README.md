@@ -537,6 +537,10 @@ PRD 和技术文档分别使用 `whales-prd` 和 `whales-technical-doc`。后台
 
 两类文档可将角色交接画成泳道图，将接口调用画成时序图，将规则、字段和验收场景整理成表格。双列适合并读两个短主题，窄侧栏会依次纵向显示。聊天草稿、画布草稿和正式 PRD 预览共用这些格式。Mermaid 图表按需在浏览器里绘制，使用 DSH 浅色或深色配色，可展开查看原始代码。
 
+**按确认稿开发。** 展开「会话草稿 → 开发依据」，选择目标需求，勾选 PRD、技术文档和画板，再点「预览开发依据」。核对正文、验收点和设计清单后，点「确认为开发依据」，也可以把预览里的确认短句发回原对话。项目尚无需求时，首次确认会建立需求。画布文档卡片和需求页的 PRD 面板也提供同一入口。
+
+原对话随后可以直接说「开始开发」。从提案或需求派出的普通任务会将任务正文和所绑定版本的资料送进接手对话。执行者用 `whales_requirement` 的 `basis_get` 读取完整资料及冻结的设计源码。再次确认后，原对话使用新版，已有任务继续使用创建时绑定的版本。
+
 需求的可测试场景和技术方案结构参考 [GitHub Spec Kit](https://github.com/github/spec-kit/tree/main/templates)，重要架构选择参考 [ADR](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)。按需读者评审参考 [Anthropic Doc Co-Authoring](https://github.com/anthropics/skills/blob/main/skills/doc-coauthoring/SKILL.md)。
 
 ### 需求主线 P0：需求实体与阶段推导（2026-11-19，设计稿见 `docs/plans/需求主线-业务流设计.md`）

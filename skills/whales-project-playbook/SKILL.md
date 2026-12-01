@@ -41,6 +41,8 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 - 「已产出 ≠ 已送达」：做完了不等于对方知道了；要通报就走串门（§4），别假设。
 - 任务板与画布是**派生视图**：真相在 `projects.json` 的任务表里。
 
+原对话继续开发时，按当前上下文中的确认版执行。用 `whales_requirement` 的 `basis_get` 读取完整 PRD、技术文档、验收点和画板。拆任务时把相关的 `referenceIds` 填入提案项的 `basisRefs`。接普通工单的新对话用 `basis_get` 加开工消息里的 `taskId` 读取任务固定版本。需要看具体交互或样式时，再传 `sources` 中的文件名作为 `source`，按 `nextOffset` 续读。按任务约束实施，保留文档中标注的待定事项。
+
 收到「已确认的前端设计」后，用 `whales_requirement` 的 `handoff_get` 加任务 ID 读取确认稿、源码目录和当前版本。看到 `reviewPending`，或 `currentVersion` 已高于交接的 `version` 时，先在回复里说明版本变动，按用户新确认的交接继续。用 `handoff_report` 提交 `taskId`、`expectedRevision` 和 `report`。进度用 `draft`，完工用 `done`，在 `artifacts` 附文件路径或预览链接。
 
 ## 3. 画布：只读
