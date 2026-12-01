@@ -85,8 +85,20 @@ function makeFetch(state) {
     if (target === "/projects/p1/mcp-links") return ok({ projectId: "p1", available: [], links: [], members: [], mainSessionId: "m" });
     if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: [] });
     if (target === "/sessions") return ok({ source: "host", sessions: [] });
-    if (target.startsWith("/canvas") && method === "PUT") { state.puts.push(JSON.parse(init.body)); return ok({ rev: 2 }); }
-    if (target.startsWith("/canvas")) return ok({ rev: 1, nodes: state.savedNodes || {}, elements: [] });
+    if (target.startsWith("/canvas") && method === "PUT") {
+      const put = JSON.parse(init.body);
+      state.puts.push(put);
+      if (state.conflictNodes) {
+        state.savedNodes = state.conflictNodes;
+        state.conflictNodes = null;
+        state.rev = 2;
+        return { code: 40902, msg: "canvas revision conflict", data: { currentRevision: 2 } };
+      }
+      state.rev = put.expectedRevision + 1;
+      state.savedNodes = put.nodes;
+      return ok({ rev: state.rev, nodes: state.savedNodes });
+    }
+    if (target.startsWith("/canvas")) return ok({ rev: state.rev || 1, nodes: state.savedNodes || {}, elements: [] });
     if (target === "/projects/p1/requirements") return state.noRequirementsRoute ? { code: 404, msg: "not found" } : ok({ requirements: state.rows });
     return ok({});
   };
@@ -109,7 +121,8 @@ async function renderCanvas(state) {
   globalThis.fetch = (url, init) => {
     const target = String(url).replace("/agent-whales/api", "");
     const body = fetcher(target, init);
-    return Promise.resolve({ ok: body.code === 200, status: body.code === 200 ? 200 : 404, json: () => Promise.resolve(body) });
+    const httpOk = body.code === 200 || body.code === 40902;
+    return Promise.resolve({ ok: httpOk, status: httpOk ? 200 : 404, json: () => Promise.resolve(body) });
   };
   for (const url of ["/projects/p1", "/tasks?projectId=p1", "/sessions", "/projects/p1/requirements"]) await t.wbCache.read(url).catch(() => {});
   const view = mount(t.WbCanvasPage, { t: KEY, projectId: "p1" });
@@ -149,7 +162,7 @@ test("画布接线：需求卡作为节点出现（未归类除外），按需�
 });
 
 test("画布接线：点需求卡 / 点工具条入口都在画布内开审查面板；拖动需求卡后位置真的存到宿主（PUT /canvas，带 req: 前缀的 id）", async () => {
-  const state = { puts: [], rows: [row({ reqId: "r1" })] };
+  const state = { puts: [], rows: [row({ reqId: "r1" })], conflictNodes: { a: { x: 650, y: 930, w: 0, h: 0 } } };
   const c = await renderCanvas(state);
   try {
     c.t.wbRoute.set({ kind: "workbench", projectId: "p1", tab: "canvas" });
@@ -170,11 +183,15 @@ test("画布接线：点需求卡 / 点工具条入口都在画布内开审查�
     assert.equal(c.t.wbRoute.get().tab, "canvas");
     // 拖动
     c.flow().onNodeDragStop({}, { id: "req:r1", position: { x: -120.4, y: 333.6 } });
+    c.view.rerender();
+    assert.deepEqual(c.flow().nodes.find((node) => node.id === "req:r1").position, { x: -120, y: 334 });
+    assert.deepEqual(c.t.wbNodePositions.get("p1", "req:r1"), { x: -120, y: 334, w: 0, h: 0 }, "旧快照不会覆盖待保存的落点");
     await new Promise((resolve) => setTimeout(resolve, 600));
     await view_settle(c);
     const put = state.puts[state.puts.length - 1];
-    assert.ok(put, "拖动后要把位置写回宿主");
+    assert.deepEqual(state.puts.map((entry) => entry.expectedRevision), [1, 2], "位置保存冲突后，基于新版重试");
     assert.deepEqual([put.nodes["req:r1"].x, put.nodes["req:r1"].y], [-120, 334], "坐标取整、id 带 req: 前缀");
+    assert.deepEqual(put.nodes.a, { x: 650, y: 930, w: 0, h: 0 }, "保留另一个节点刚保存的位置");
   } finally { c.restore(); }
 });
 async function view_settle(c) { await c.view.settle(5); }

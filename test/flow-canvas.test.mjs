@@ -464,3 +464,92 @@ test("client.proto.js / client.puck.js：宿主 chunk 契约、React 外置、�
   assert.match(puck, /@puckeditor\/core 0\.\d+\.\d+（MIT/);
   assert.ok(manifest.files.includes("lib/prototype-vocab.js"), "宿主半边 import 的词表必须随包发布");
 });
+
+function mountFlowStage(initial) {
+  const { shim, mount } = createMount({ effects: true });
+  const { WbFlowStage } = loadPlugin({ react: shim }).plugin.__test;
+  let flow;
+  const lib = {
+    ReactFlow(props) { flow = props; return null; },
+    Background() {}, Controls() {}, MiniMap() {}, Handle() {},
+    applyNodeChanges(changes, nodes) {
+      return nodes.map((node) => changes.filter((change) => change.id === node.id).reduce((next, change) => {
+        if (change.type === "position") return { ...next, position: change.position || next.position, dragging: change.dragging };
+        if (change.type === "dimensions") return { ...next, measured: change.dimensions };
+        return next;
+      }, node));
+    }
+  };
+  const props = { t: KEY, lib, ...initial };
+  const view = mount(WbFlowStage, props);
+  return { props, view, flow: () => flow };
+}
+
+test("画布拖动：放手后保留落点，过时快照和快速二次拖动都不会把节点拉回去", async () => {
+  const board = { id: "board:a", kind: "artboard", w: 460, rf: { position: { x: 100, y: 100 } } };
+  const writes = [];
+  const { props, view, flow } = mountFlowStage({
+    items: [board], canvasRevision: 1,
+    onMove(id, x, y) { return new Promise((resolve) => writes.push({ id, x, y, resolve })); }
+  });
+  const position = () => flow().nodes[0].position;
+  function dragTo(x, y) {
+    flow().onNodesChange([{ type: "position", id: board.id, position: { x, y }, dragging: true }]);
+    view.rerender();
+    assert.deepEqual(position(), { x, y });
+    flow().onNodesChange([{ type: "position", id: board.id, position: { x, y }, dragging: false }]);
+    flow().onNodeDragStop({}, { id: board.id, position: { x, y } });
+    view.rerender();
+    assert.deepEqual(position(), { x, y });
+  }
+  dragTo(180, 250);
+  dragTo(240, 300);
+  assert.equal(writes.length, 1, "同一个节点按拖动顺序保存");
+  writes[0].resolve(ok({ rev: 2 }));
+  await view.settle();
+  board.rf.position = { x: 180, y: 250 };
+  props.canvasRevision = 2;
+  view.rerender();
+  assert.deepEqual(position(), { x: 240, y: 300 });
+  assert.deepEqual(writes.map(({ id, x, y }) => [id, x, y]), [["board:a", 180, 250], ["board:a", 240, 300]]);
+
+  writes[1].resolve(ok({ rev: 3 }));
+  await view.settle();
+  assert.deepEqual(position(), { x: 240, y: 300 }, "写入成功与新快照到达之间也保留落点");
+  board.rf.position = { x: 240, y: 300 };
+  props.canvasRevision = 3;
+  view.rerender();
+  board.rf.position = { x: 290, y: 330 };
+  props.canvasRevision = 4;
+  view.rerender();
+  assert.deepEqual(position(), { x: 290, y: 330 }, "确认落点后接受新的服务端位置");
+});
+
+test("打开画布优先取景设计图和流程图，节点晚到后保留视角，直接打开节点仍可聚焦", () => {
+  const board = { id: "board:a", kind: "artboard", x: 1350, y: -40, w: 460, h: 360, createdAt: "2026-12-01" };
+  const diagram = { id: "flow:a", kind: "flowgroup", x: 800, y: -12, w: 400, h: 500 };
+  const items = [{ id: "far", kind: "agent", x: -2000, y: 2500 }, board, diagram];
+  const { props, view, flow } = mountFlowStage({ items, visualsReady: false });
+  const viewports = [];
+  flow().onInit({ setViewport: (viewport) => viewports.push(viewport) });
+  assert.equal(viewports.length, 0, "等待图卡加载完成再确定视角");
+  props.visualsReady = true;
+  view.rerender();
+  assert.equal(viewports.length, 1);
+  const { zoom, x, y } = viewports[0];
+  assert.ok(zoom >= 0.65 && zoom <= 1);
+  for (const item of [board, diagram]) {
+    assert.ok(item.x * zoom + x >= 20 && (item.x + item.w) * zoom + x <= 1180);
+    assert.ok(item.y * zoom + y >= 64 && (item.y + item.h) * zoom + y <= 744);
+  }
+  flow().onMoveStart({});
+  props.items = items.concat({ id: "late", kind: "agent", x: 9000, y: 9000 });
+  view.rerender();
+  assert.equal(viewports.length, 1, "后台新增节点不会抢走视角");
+  props.focus = { elementId: board.id };
+  flow().onNodesChange([{ type: "dimensions", id: board.id, dimensions: { width: 460, height: 360 } }]);
+  view.rerender();
+  assert.equal(viewports.length, 2);
+  assert.equal(viewports[1].zoom, 1);
+  assert.equal(viewports[1].x + board.x, (1200 - board.w) / 2, "直接打开时把目标图单独居中");
+});
