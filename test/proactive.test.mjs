@@ -13,13 +13,16 @@ const user = (seq, text) => ({ type: "user/message", seq, data: { source: { kind
 const assistant = (seq, text) => ({ type: "assistant/message", seq, data: { message: { content: [{ type: "text", text }] } } });
 const close = (seq, kind = "completed") => ({ type: "turn/end", seq, data: { reason: { kind } } });
 const header = { type: "request/header", seq: 1, data: { header: { config: { provider: "test-route", model: "test-model" } } } };
+const claudeRoute = { ...header, data: { header: { config: { provider: "anthropic", model: "claude-sonnet-test" } } } };
+const capabilityWork = "我们最近表单配置、审批流配置加了很多模块和能力，也新增了一个完整的业务流配置的功能，这些暂时还不在我们的AI能力库内，你帮我综合整体然后都加到我们的AI能力库内";
+const waitForAgents = (seq) => ({ type: "tool/call", seq, data: { name: "wait_agent" } });
 
-async function boot({ fresh = false } = {}) {
+async function boot({ fresh = false, routeHeader = header, children = [] } = {}) {
 	const directory = mkdtempSync(join(tmpdir(), "whales-proactive-"));
 	plugin.setProposalStorePathForTests(join(directory, "proposals.json"));
 	plugin.setProjectStorePathForTests(join(directory, "projects.json"));
 	plugin.resetDesignServiceForTests();
-	const events = [header];
+	const events = [routeHeader];
 	if (!fresh) events.push(user(2, "我们先梳理审批过程，为什么现在不能补材料？"),
 		assistant(3, "现状是驳回后只能新建申请，这里需要确认能否重提。"), close(4));
 	const listeners = new Set();
@@ -30,7 +33,8 @@ async function boot({ fresh = false } = {}) {
 	const services = {
 		webServer: { register(definition) { route = definition; return () => {}; } },
 		sessionQuery: { async readSession(id) { assert.equal(id, "session-a"); return { events }; } },
-		agents: { get() { return fresh ? { status: "running" } : undefined; } },
+		agents: { get(id) { return fresh && id === "session-a" ? { status: "running" } : undefined; } },
+		subagents: { listDescendants: async (id) => id === "session-a" ? children : [] },
 		llm: { async *stream(request) {
 			calls.push(request);
 			const output = await modelOutput;
@@ -177,6 +181,69 @@ test("a cosmetic tweak and a service-authored message do not open a canvas on se
 		relayed.data.source = { kind: "agent" };
 		app.finish(relayed);
 		assert.equal((await app.settled()).projectId, "");
+		assert.equal(app.calls.length, 0);
+	} finally { await app.dispose(); }
+});
+
+test("the capability-catalog request activates the canvas before a Claude reply or a draft", async () => {
+	const app = await boot({ fresh: true, routeHeader: claudeRoute });
+	try {
+		app.finish(user(2, capabilityWork));
+		const activated = await app.settled();
+		assert.ok(activated.projectId);
+		assert.equal(activated.openCanvas, true);
+		assert.deepEqual(activated.pending, []);
+		assert.deepEqual(activated.artifacts, []);
+		assert.equal(app.calls.length, 0);
+
+		app.finish(assistant(3, "我先看一下项目结构，找到 AI 能力库的位置。"));
+		app.finish(waitForAgents(4));
+		const state = await app.settled();
+		assert.equal(state.projectId, activated.projectId);
+		const [history] = state.artifacts;
+		assert.deepEqual(state.artifacts.map(({ kind }) => kind), ["history"]);
+		assert.deepEqual(history.refs, ["m2", "m3"]);
+		assert.equal(app.calls.length, 0);
+		assert.ok(!app.events.some((event) => event.type === "turn/end"));
+	} finally { await app.dispose(); }
+});
+
+test("reopening the running Claude conversation recovers the project and history from committed messages", async () => {
+	const app = await boot({ fresh: true, routeHeader: claudeRoute });
+	try {
+		app.events.push(user(2, capabilityWork), assistant(3, "我先看一下项目结构，找到 AI 能力库的位置。"), waitForAgents(4));
+		assert.equal((await app.status()).projectId, "");
+		await app.act("open");
+		const state = await app.settled();
+		assert.ok(state.projectId);
+		assert.equal(state.openCanvas, false, "the user already opened the chat or canvas");
+		assert.deepEqual(state.artifacts.map(({ kind }) => kind), ["history"]);
+		await app.act("open");
+		assert.equal((await app.settled()).projectId, state.projectId);
+		assert.equal(app.calls.length, 0);
+	} finally { await app.dispose(); }
+});
+
+test("waiting for an active team activates a canvas even without a matching draft or catalog intent", async () => {
+	const children = [
+		{ sessionId: "worker-a", parentSessionId: "session-a", status: "running" },
+		{ sessionId: "worker-idle", parentSessionId: "session-a", status: "idle" },
+		{ sessionId: "unrelated", parentSessionId: "other", status: "running" }
+	];
+	const app = await boot({ fresh: true, routeHeader: claudeRoute, children });
+	try {
+		app.finish(user(2, "麻烦把现有规则梳理一遍，再把遗漏补起来。"));
+		app.finish(assistant(3, "我会把当前目录拆开并行核对。"));
+		app.finish(waitForAgents(4));
+		assert.equal((await app.settled()).projectId, "", "one active worker is insufficient");
+
+		children.push({ sessionId: "worker-b", parentSessionId: "session-a", status: "running" });
+		app.finish(waitForAgents(5));
+		const state = await app.settled();
+		assert.ok(state.projectId);
+		assert.deepEqual(state.artifacts.map(({ kind }) => kind), ["history"]);
+		const { data } = await app.request("/projects/" + state.projectId + "/agents");
+		assert.deepEqual(data.sessions.filter(({ running }) => running).map(({ sessionId }) => sessionId).sort(), ["session-a", "worker-a", "worker-b"]);
 		assert.equal(app.calls.length, 0);
 	} finally { await app.dispose(); }
 });

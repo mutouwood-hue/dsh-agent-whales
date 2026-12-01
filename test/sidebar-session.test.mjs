@@ -1,7 +1,7 @@
 /** DSH 右侧栏画布入口保留；只去掉画布内容内部的侧栏。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { installDocumentStub, loadPlugin } from "./harness.mjs";
+import { createMount, installDocumentStub, loadPlugin } from "./harness.mjs";
 
 function setup({ deferredTabs = false } = {}) {
   const { plugin } = loadPlugin();
@@ -56,4 +56,44 @@ test("打开画布优先走 DSH 右侧栏，不切主面板", () => {
   assert.deepEqual(opened, ["whales-canvas"]);
   assert.deepEqual(selected, []);
   assert.deepEqual(api.wbRoute.get(), { kind: "workbench", projectId: "proj-side", tab: "canvas" });
+});
+
+
+test("手动打开尚未绑定的右侧栏会恢复项目画布，无需重新打开页签", async () => {
+  const { mount, shim } = createMount({ effects: true });
+  const project = { projectId: "p-recovered", name: "审批配置协作", mainSessionId: "session-running", members: [] };
+  const requested = [];
+  let recovered = false;
+  const { plugin } = loadPlugin({ react: shim, fetch(url, options) {
+    const path = url.split("/agent-whales/api")[1];
+    if (path === "/activity") return { controlToken: "proof" };
+    if (path === "/projects") return { code: 200, data: { projects: recovered ? [project] : [] } };
+    if (path === "/projects/" + project.projectId) return { code: 200, data: { project } };
+    if (path === "/proactive" && options?.method === "POST") {
+      requested.push(JSON.parse(options.body));
+      recovered = true;
+    }
+    if (path.startsWith("/proactive")) return { code: 200, data: {
+      enabled: true, projectId: recovered ? project.projectId : "", artifacts: []
+    } };
+    return { code: 200, data: {} };
+  } });
+  const seats = [];
+  plugin.apply({
+    effect: (run) => run(),
+    slots: { inject: (_slot, add) => add(), register: (options, component) => { seats.push({ options, component }); return () => {}; } },
+    locale: { register: () => () => {} }
+  });
+  const sidebar = seats.find(({ options }) => options.name === "sidebar.right.pane.tab").component;
+  try {
+    const current = mount(sidebar, { sessionId: project.mainSessionId });
+    await current.settle();
+    assert.deepEqual(requested, [{ sessionId: project.mainSessionId, action: "open" }]);
+    const text = JSON.stringify(current.tree);
+    assert.match(text, /审批配置协作/);
+    assert.doesNotMatch(text, /当前对话还没有项目画布/);
+  } finally {
+    mount(() => null, {});
+    plugin.__test.wbCache.reset();
+  }
 });
