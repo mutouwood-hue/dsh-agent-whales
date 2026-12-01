@@ -14,12 +14,14 @@ const assistant = (seq, text) => ({ type: "assistant/message", seq, data: { mess
 const close = (seq, kind = "completed") => ({ type: "turn/end", seq, data: { reason: { kind } } });
 const header = { type: "request/header", seq: 1, data: { header: { config: { provider: "test-route", model: "test-model" } } } };
 
-async function boot() {
+async function boot({ fresh = false } = {}) {
 	const directory = mkdtempSync(join(tmpdir(), "whales-proactive-"));
 	plugin.setProposalStorePathForTests(join(directory, "proposals.json"));
 	plugin.setProjectStorePathForTests(join(directory, "projects.json"));
 	plugin.resetDesignServiceForTests();
-	const events = [header, user(2, "我们先梳理审批过程，为什么现在不能补材料？"), assistant(3, "现状是驳回后只能新建申请，这里需要确认能否重提。"), close(4)];
+	const events = [header];
+	if (!fresh) events.push(user(2, "我们先梳理审批过程，为什么现在不能补材料？"),
+		assistant(3, "现状是驳回后只能新建申请，这里需要确认能否重提。"), close(4));
 	const listeners = new Set();
 	const disposers = [];
 	const calls = [];
@@ -28,6 +30,7 @@ async function boot() {
 	const services = {
 		webServer: { register(definition) { route = definition; return () => {}; } },
 		sessionQuery: { async readSession(id) { assert.equal(id, "session-a"); return { events }; } },
+		agents: { get() { return fresh ? { status: "running" } : undefined; } },
 		llm: { async *stream(request) {
 			calls.push(request);
 			const output = await modelOutput;
@@ -75,7 +78,7 @@ async function boot() {
 		assert.fail("background drafting did not settle");
 	}
 	return {
-		act, events, calls, directory, request, settled, token,
+		act, events, calls, directory, request, settled, token, status,
 		finish(event) {
 			events.push(event);
 			for (const listener of listeners) listener({ id: "session-a", header: {} }, event);
@@ -115,6 +118,67 @@ test("a concrete first release and a short request for a product sketch activate
 		const followup = { role: "user", text };
 		assert.deepEqual(analyzeDraftIntents([request, concrete, followup], [followup], {}), ["design"]);
 	}
+});
+
+test("a first-turn interaction redesign opens its canvas and drafts before the main reply ends", async () => {
+	const app = await boot({ fresh: true });
+	try {
+		await app.act("open");
+		assert.equal((await app.settled()).projectId, "");
+		const message = user(2, "现在我们的业务流首页和我的申请按业务样式都很奇怪，你看下怎么优化下这块的交互样式");
+		message.data.content.push(...Array.from({ length: 3 }, () => ({ type: "image" })));
+		app.finish(message);
+		const started = await app.settled();
+		assert.ok(started.projectId, "the canvas should exist before an assistant message");
+		assert.equal(started.openCanvas, true);
+		assert.deepEqual(started.pending, ["prd", "design"]);
+		assert.deepEqual(started.artifacts, []);
+		assert.equal(app.calls.length, 0, "local intent detection does not call the model");
+
+		app.finish(assistant(3, "我先定位业务流首页和我的申请的现有实现，再直接调整样式并做页面验证。"));
+		assert.equal((await app.settled()).busy, false);
+		assert.equal(app.calls.length, 0, "an acknowledgement of work is insufficient evidence for drafting");
+
+		app.reply({
+			prd: { title: "业务流与申请交互", markdown: "## 建议范围\n首页使用纵向业务路径。列表补列头与空态。", sourceMessageIds: ["m2", "m4"] },
+			design: { title: "业务流与申请概念稿", sourceMessageIds: ["m2", "m4"],
+				source: "export default function Board(){return <main><h1>业务流首页</h1><button>我的申请</button></main>}" }
+		});
+		app.finish(assistant(4, "首页场景页签过长、分支链横向硬塞，按业务列表缺少列头，空态也只有一行字。我开始按「紧凑选择器 + 纵向业务路径 + 摘要卡片 + 明确列表结构」调整。"));
+		const drafted = await app.settled();
+		assert.equal(drafted.projectId, started.projectId);
+		assert.deepEqual(drafted.pending, []);
+		assert.deepEqual(drafted.artifacts.map(({ kind }) => kind).sort(), ["design", "prd"]);
+		assert.equal(app.calls.length, 1);
+		const prompt = app.calls[0].messages[0].content[0].text;
+		assert.match(prompt, /当前回复仍在进行/);
+		assert.match(prompt, /纵向业务路径/);
+		assert.doesNotMatch(prompt, /^## history$/m);
+		assert.deepEqual(app.events.filter((event) => event.type === "turn/end"), []);
+
+		app.finish(assistant(5, "列表改为支持键盘展开，同时补齐空态。"));
+		assert.equal((await app.settled()).artifacts.length, 2);
+		assert.equal(app.calls.length, 1);
+		app.finish(close(6));
+		const final = await app.settled();
+		assert.equal(final.openCanvas, false);
+		assert.deepEqual(final.artifacts.map(({ kind }) => kind).sort(), ["design", "history", "prd"]);
+		assert.equal(app.calls.length, 2);
+		assert.doesNotMatch(app.calls[1].messages[0].content[0].text, /^## (prd|design)$/m);
+	} finally { await app.dispose(); }
+});
+
+test("a cosmetic tweak and a service-authored message do not open a canvas on send", async () => {
+	const app = await boot({ fresh: true });
+	try {
+		app.finish(user(2, "将首页按钮的颜色改成蓝色。"));
+		assert.equal((await app.settled()).projectId, "");
+		const relayed = user(3, "请生成审批首页和详情页的交互设计稿。");
+		relayed.data.source = { kind: "agent" };
+		app.finish(relayed);
+		assert.equal((await app.settled()).projectId, "");
+		assert.equal(app.calls.length, 0);
+	} finally { await app.dispose(); }
 });
 
 test("a scoped feature discussion and a short sketch follow-up use the background pipeline", async () => {
@@ -301,6 +365,7 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 	const timers = { setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval };
 	const { mount, shim } = createMount({ effects: true });
 	const requests = [];
+	const opened = [];
 	const artifact = { kind: "history", id: "history-s", title: "历史沟通流程图", refs: ["m1"], signature: "revision", canWithdraw: true };
 	const prd = { kind: "prd", id: "draft:prd:s", title: "补交材料", markdown: "用户补交有效材料。", refs: ["m1"], signature: "b".repeat(64) };
 	const browser = loadPlugin({ react: shim, fetch(url, options) {
@@ -309,12 +374,16 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 		if (url.endsWith("/proactive") && JSON.parse(options.body).action === "review") {
 			return { code: 200, data: { review: { artifactId: prd.id, signature: prd.signature, markdown: "补充失败后的提示文案。" } } };
 		}
+		if (url.includes("/proactive?sessionId=session-running")) return { code: 200, data: {
+			enabled: true, artifacts: [], projectId: "p2", pending: ["prd", "design"], openCanvas: true
+		} };
 		if (url.includes("/proactive")) return { code: 200, data: { enabled: true, artifacts: [artifact, prd], projectId: "p1" } };
 		return { code: 200, data: {} };
 	} });
 	const seats = [];
 	browser.plugin.apply({
 		effect: (run) => run(),
+		get: (name) => name === "sidebarRight" ? { openTab: (kind) => opened.push(kind) } : undefined,
 		slots: { inject: (_slot, add) => add(), register: (options, component) => { seats.push({ options, component }); return () => {}; } },
 		locale: { register: () => () => {} }
 	});
@@ -334,6 +403,17 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 		assert.match(JSON.stringify(current.tree), /补充失败后的提示文案/);
 		assert.deepEqual(JSON.parse(requests.find(([, options]) => options.body && JSON.parse(options.body).action === "review")[1].body),
 			{ sessionId: "session-history", action: "review", artifactId: prd.id, signature: prd.signature });
+		assert.deepEqual(opened, [], "historical analysis should not switch the right tab");
+
+		const running = mount(dock, { sessionId: "session-running" });
+		await running.settle();
+		assert.match(JSON.stringify(running.tree), /准备会话草稿/);
+		assert.match(JSON.stringify(running.tree), /PRD.*设计/);
+		assert.equal(opened.length, 1);
+		mount(dock, { sessionId: "session-history" });
+		const reopened = mount(dock, { sessionId: "session-running" });
+		await reopened.settle();
+		assert.equal(opened.length, 1, "revisiting the same chat must not reopen the tab");
 	} finally {
 		mount(() => null, {});
 		browser.plugin.__test.wbCache.reset();
