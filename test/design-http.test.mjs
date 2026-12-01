@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -126,6 +126,47 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	assert.equal((await app.call("GET", "/design/delivery?sessionId=session-other&callId=call-first", undefined, token)).body.data, null);
 	await assert.rejects(write.execute({ ...artboard, styleFiles: ["../outside.css"] }, { agent }), /无法读取项目样式/);
 }, [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "image", id: "ref-1" }] } }]));
+
+test("流程图保存可在对话预览的版本，分支标签与用户原文安全转义", () => withApp(async ({ app, token, projectId }) => {
+	const tool = app.tools.whales_flow_draw;
+	const agent = { id: "session-a" };
+	const graph = {
+		flowId: "reminder", title: "主动提醒闭环", nodes: [
+			{ key: "check", shape: "decision", text: '校验 "发票" [字段]', sourceMessageIds: ["m1"] },
+			{ key: "fix", shape: "step", text: "定位并确认修改", sourceMessageIds: ["m1"] }
+		], edges: [{ from: "check", to: "fix", label: "缺失|不符" }]
+	};
+	assert.equal((await tool.execute(graph, { agent, callId: "flow-v1" })).chatPreview, true);
+	const url = "/design/delivery?sessionId=session-a&callId=flow-v1";
+	assert.equal((await app.call("GET", url)).status, 403);
+	const saved = (await app.call("GET", url, undefined, token)).body.data;
+	assert.deepEqual({ type: saved.type, projectId: saved.projectId, flowId: saved.flowId }, { type: "flow", projectId, flowId: "reminder" });
+	assert.match(saved.markdown, /n0\{"校验 ＂发票＂ ［字段］"\}/);
+	assert.match(saved.markdown, /n0 -->\|"缺失｜不符"\| n1/);
+	assert.equal((await tool.execute({ ...graph, title: "提醒闭环第二版", nodes: [graph.nodes[0], { ...graph.nodes[1], text: "先解释再修改" }] }, { agent, callId: "flow-v2" })).chatPreview, true);
+	assert.deepEqual((await app.call("GET", url, undefined, token)).body.data, saved);
+}));
+
+test("画布文档预览核对会话引用，只读取工作区内的 UTF-8 文档", () => withApp(async ({ app, token, projectId, dir }) => {
+	const outside = mkdtempSync(join(tmpdir(), "aw-reference-outside-"));
+	try {
+		const content = "# 审批规则\n\n```mermaid\nflowchart TB\nA --> B\n```";
+		writeFileSync(join(dir, "rules.md"), content);
+		writeFileSync(join(dir, "details.txt"), "纯文本");
+		writeFileSync(join(dir, "big.md"), Buffer.alloc(256 * 1024 + 1, "a"));
+		writeFileSync(join(outside, "external.md"), "outside data");
+		symlinkSync(join(outside, "external.md"), join(dir, "escape.md"), "file");
+		const path = (key, sessionId = "session-a") => "/projects/" + projectId + "/references/preview?key=" + encodeURIComponent(key) + "&sessionId=" + sessionId;
+		const preview = (key, sessionId) => app.call("GET", path(key, sessionId), undefined, token).then((response) => response.body);
+		assert.equal((await app.call("GET", path("rules.md"))).status, 403);
+		assert.deepEqual((await preview("rules.md")).data, { format: "markdown", content });
+		assert.deepEqual((await preview("details.txt")).data, { format: "text", content: "纯文本" });
+		assert.equal((await preview("rules.md", "session-b")).code, 40401);
+		assert.equal((await preview("unreferenced.md")).code, 40401);
+		assert.match((await preview("escape.md")).msg, /工作区/);
+		assert.match((await preview("big.md")).msg, /256 KB/);
+	} finally { rmSync(outside, { recursive: true, force: true }); }
+}, [{ type: "tool/call", seq: 1, data: { name: "read_file", arguments: { paths: ["rules.md", "details.txt", "escape.md", "big.md"] } } }]));
 
 test("PRD 的 Markdown、工作区文件与 Notion 来源共用需求，旧回复保留已发布版本", () => withApp(async ({ app, token, projectId, dir }) => {
 	const tool = app.tools.whales_requirement;

@@ -318,7 +318,22 @@ test("流程图版式：缺坐标的走 dagre（自上而下）、人拖过的�
   assert.ok(fallback.pos["flow:main:chk"].y > fallback.pos["flow:main:s"].y);
 });
 
-test("新画布：流程图分组 + 形状节点 + 绿色流程线进 ReactFlow；AI 角标与证据提示；撤销只删 AI 且未被人改过的", async () => {
+test("历史直线流程按阶段排列，保留真实分支和手动位置", () => {
+  const { wbFlowLayout } = api();
+  const nodes = ["first", "scope", "last"].map((id) => ({ id, data: { text: id } }));
+  const edges = [{ data: { source: "first", target: "scope" } }, { data: { source: "scope", target: "last" } }];
+  const group = { flowId: "history-example", nodes: [nodes[2], nodes[0], nodes[1]], edges };
+  const layout = wbFlowLayout(group);
+  assert.deepEqual(layout.phases.map((phase) => phase.stage), ["goal", "scope", "current"]);
+  assert.ok(layout.pos.first.y + 48 < layout.pos.scope.y);
+  assert.ok(layout.pos.scope.y + 48 < layout.pos.last.y);
+  assert.equal(layout.lastId, "last");
+  assert.equal(wbFlowLayout({ ...group, edges: [edges[0], { data: { source: "first", target: "last", label: "例外" } }] }).phases, undefined);
+  const moved = wbFlowLayout({ ...group, nodes: [{ ...nodes[0], x: 60, y: 110 }, nodes[1], nodes[2]] });
+  assert.deepEqual(moved.pos.first, { x: 60, y: 110 });
+});
+
+test("新画布：流程图分组、节点和连线进 ReactFlow；AI 角标与证据提示；撤销保留用户编辑", async () => {
   const { shim, mount } = createMount({ effects: true });
   installDocumentStub();
   let flowProps = null;

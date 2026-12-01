@@ -216,6 +216,12 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
   result.data.message.isError = false;
   const saved = definition.update({ state: pinned }, { event: result });
   assert.equal(definition.buildLocationData({ state: saved }, "turn").value.join(","), "board-call");
+  const flowCall = { type: "tool/call", data: { ...call.data, name: "whales_flow_draw", callId: "flow-call" } };
+  assert.equal(definition.match(flowCall).id, "4");
+  const withFlow = definition.update({ state: saved }, { event: flowCall });
+  const flowResult = { type: "tool/result", data: { turn: 4, callId: "flow-call", message: { isError: false } } };
+  const delivered = definition.update({ state: withFlow }, { event: flowResult });
+  assert.equal(definition.buildLocationData({ state: delivered }, "turn").value.join(","), "board-call,flow-call");
   for (const entry of registrations.slice(0, 2)) {
     assert.equal(entry.options.id, "agent-whales");
     assert.equal(typeof entry.component, "function");
