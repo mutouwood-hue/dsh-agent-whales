@@ -127,6 +127,38 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	await assert.rejects(write.execute({ ...artboard, styleFiles: ["../outside.css"] }, { agent }), /无法读取项目样式/);
 }, [{ type: "user/message", seq: 1, data: { source: { kind: "user" }, content: [{ type: "image", id: "ref-1" }] } }]));
 
+test("聊天交付、画板和实时编译补齐内置组件包没有的图稿类", () => withApp(async ({ app, token, projectId, dir }) => {
+	const agent = { id: "session-a" };
+	const source = "import Invoice from '@project/Invoice'; export const css='.summary{gap:6px}'; export default function Board(){return <main className=\"summary mx-auto max-w-5xl grid grid-cols-[64px_minmax(0,1fr)] gap-8 bg-slate-50 md:grid-cols-2\"><Invoice /></main>}";
+	const component = {
+		kind: "component", name: "Invoice", sourceMessageIds: ["m1"],
+		source: "export default function Invoice(){ return <div className='text-[13px] bg-primary'>发票</div> }"
+	};
+	const board = { kind: "artboard", artboardId: "invoice-utilities", source, sourceMessageIds: ["m1"], styleFiles: ["theme.css"] };
+	writeFileSync(join(dir, "theme.css"), ".summary{border-radius:27px}");
+	const tool = app.tools.whales_design_write;
+	assert.equal((await tool.execute(component, { agent })).written, true);
+	assert.equal((await tool.execute(board, { agent, callId: "invoice-detail" })).written, true);
+
+	const get = (path) => app.call("GET", path, undefined, token).then((response) => response.body.data);
+	const snapshot = await get("/design/delivery?sessionId=session-a&callId=invoice-detail");
+	const current = await get("/design/source?projectId=" + projectId + "&kind=artboard&id=invoice-utilities");
+	const exported = await app.call("GET", "/design/entities?projectId=" + projectId, undefined, token);
+	const compiled = (await app.call("POST", "/design/compile", { projectId, kind: "artboard", artboardId: "invoice-utilities", source }, token)).body.data;
+	for (const code of [snapshot.boards[0].code, current.compiledCode, compiled.compiled]) {
+		assert.match(code, /grid-template-columns: 64px minmax\(0,1fr\)/);
+		assert.match(code, /gap: 2rem/);
+		assert.match(code, /@media \(min-width: 768px\)/);
+		assert.match(code, /border-radius:27px/);
+		assert.match(code, /gap:6px/);
+	}
+	assert.equal(current.source, source);
+	for (const code of [snapshot.modules.Invoice, exported.body.data.entities[0].compiled]) {
+		assert.match(code, /font-size: 13px/);
+		assert.match(code, /background-color: hsl\(var\(--primary\)\)/);
+	}
+}));
+
 test("流程图保存可在对话预览的版本，分支标签与用户原文安全转义", () => withApp(async ({ app, token, projectId }) => {
 	const tool = app.tools.whales_flow_draw;
 	const agent = { id: "session-a" };
