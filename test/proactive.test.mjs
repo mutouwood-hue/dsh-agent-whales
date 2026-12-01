@@ -105,6 +105,40 @@ test("local intent triage skips acknowledgement and adapts to explicit feedback"
 	assert.deepEqual(deliveredDraftKinds(toolEvents, 0, 4), ["prd"]);
 });
 
+test("a concrete first release and a short request for a product sketch activate the relevant drafts", () => {
+	const request = { role: "user", text: "这个是我们的发起页面。插件有 AI 主动提醒和交互，你看下是否可以在我们系统里实现，以及交互如何做得更好一点。" };
+	const vague = { role: "assistant", text: "技术上可以实现，还需要继续了解现状才能确定做法。" };
+	const concrete = { role: "assistant", text: "字段旁和右栏显示提醒。用户上传发票后检查，查看依据并确认修改，再重新校验。首期覆盖发票主体一致性、预算状态和提交前定位。" };
+	assert.deepEqual(analyzeDraftIntents([request, vague], [request, vague], {}), ["design"]);
+	assert.deepEqual(analyzeDraftIntents([request, concrete], [request, concrete], {}), ["prd", "design"]);
+	for (const text of ["帮我画一下产品示意图", "画个原型", "画个原型！"]) {
+		const followup = { role: "user", text };
+		assert.deepEqual(analyzeDraftIntents([request, concrete, followup], [followup], {}), ["design"]);
+	}
+});
+
+test("a scoped feature discussion and a short sketch follow-up use the background pipeline", async () => {
+	const app = await boot();
+	try {
+		app.events.push(user(5, "这个发起页面想接入主动提醒，你看下是否可以在系统里实现，以及交互如何做得更好一点。"),
+			assistant(6, "字段旁提示，右栏显示汇总。" + "背景说明。".repeat(150) + "首期覆盖上传发票后检查、确认修改和重新校验。"));
+		app.reply({ prd: { title: "主动提醒建议稿", markdown: "首期覆盖发票核验，范围待确认。", sourceMessageIds: ["m5", "m6"] } });
+		app.finish(close(7));
+		const first = await app.settled();
+		assert.ok(first.artifacts.some((artifact) => artifact.kind === "prd"));
+		const firstPrompt = app.calls[0].messages[0].content[0].text;
+		assert.match(firstPrompt, /^## prd$/m);
+		assert.match(firstPrompt, /^## design$/m);
+		assert.match(firstPrompt, /首期覆盖上传发票后检查/);
+		app.events.push(user(8, "画个原型"), assistant(9, "先画字段提示和右栏待处理项。"));
+		app.reply({ design: { title: "发起页主动提醒", width: "desktop", source: "export default function Board(){return <main>右栏待处理项</main>;}", sourceMessageIds: ["m5", "m8"] } });
+		app.finish(close(10));
+		const later = await app.settled();
+		assert.ok(later.artifacts.some((artifact) => artifact.kind === "design"));
+		assert.match(app.calls[1].messages[0].content[0].text, /^## design$/m);
+	} finally { await app.dispose(); }
+});
+
 test("opening a history uses local evidence, preserves edits, and keeps per-session pause", async () => {
 	const app = await boot();
 	try {
