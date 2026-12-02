@@ -103,7 +103,7 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	assert.equal((await write.execute(component, { agent })).written, true);
 	const artboard = {
 		kind: "artboard", artboardId: "recap", width: "mobile", styleFiles: ["theme.css"], sourceMessageIds: ["m1"],
-		source: 'import PeriodSwitch from "@project/PeriodSwitch"; export const css = ".recap{border-radius:20px;color:var(--accent)}"; export default function Recap(){return <main className="recap">旧版 <PeriodSwitch /></main>;}'
+		source: 'import PeriodSwitch from "@project/PeriodSwitch"; export const css = ".recap{border-radius:20px;color:var(--accent)}"; export default function Recap(){return <main className="recap"><h2>旧版</h2><PeriodSwitch /></main>;}'
 	};
 	const first = await write.execute(artboard, { agent, callId: "call-first" });
 	assert.equal(first.chatPreview, true);
@@ -115,6 +115,7 @@ test("对话画板保存本次交付版本，读取项目 CSS，并接受纯图�
 	assert.match(saved.boards[0].code, /旧版/);
 	assert.match(saved.boards[0].code, /--accent: #694bd6/);
 	assert.match(saved.modules.PeriodSwitch, /月/);
+	assert.deepEqual(saved.boards[0].jsxTable.map((entry) => entry.tag), ["h2"], "组件和画板共用的锚点不能当成画板源码位置");
 
 	writeFileSync(join(dir, "theme.css"), ":root { --accent: #123456; }");
 	await write.execute({ ...component, source: component.source.replace("月", "年") }, { agent });
@@ -543,6 +544,38 @@ test("评论回传（设计方案 §9.3）：组件评论发给「最近写它�
 	// 评论无论如何都要落盘（送到与否不影响人写下的内容）
 	const list = await app.call("GET", `/design/comments?projectId=${projectId}`, undefined, token);
 	assert.equal(list.body.data.comments.length, 1);
+}));
+
+test("批量设计反馈原子保存，同一收件人只收到一条消息，重试不会重复发送", () => withApp(async ({ app, token, projectId }) => {
+	const url = "/design/comments?projectId=" + projectId;
+	const comments = [
+		{ target: "board:first", body: "调整标题", tag: "h1", line: 6 },
+		{ target: "board:second", body: "按钮右对齐" + "，保留回车提交和取消行为".repeat(54) + "，请复核", tag: "button", elementText: "确定", nth: 1, count: 2 }
+	];
+	const batch = { batchId: "same-request", comments };
+	assert.equal((await app.call("POST", url, batch)).status, 403);
+	const invalid = await app.call("POST", url, { ...batch, comments: [comments[0], { ...comments[1], body: " " }] }, token);
+	assert.equal(invalid.body.code, 40000);
+	assert.deepEqual((await app.call("GET", url, undefined, token)).body.data.comments, []);
+
+	const submitted = await Promise.all([app.call("POST", url, batch, token), app.call("POST", url, batch, token)]);
+	const saved = submitted.find((response) => response.body.data?.delivered === "sent")?.body.data;
+	assert.ok(saved, "并发重试会有一次正常投递");
+	assert.deepEqual(submitted.map((response) => response.body.data.delivered).sort(), ["sent", "unknown"]);
+	assert.deepEqual(submitted.find((response) => response.body.data.delivered === "unknown").body.data.comments, saved.comments);
+	assert.equal(saved.delivered, "sent");
+	assert.deepEqual(saved.comments.map((comment) => comment.body), comments.map((comment) => comment.body));
+	assert.equal(saved.comments[1].count, 2);
+	assert.equal(app.followups.length, 1);
+	assert.equal(app.followups[0].to, "session-a");
+	assert.match(app.followups[0].text, /first[\s\S]*调整标题[\s\S]*second[\s\S]*按钮右对齐[\s\S]*确定/);
+	assert.ok(app.followups[0].text.includes(comments[1].body), "批量反馈投递完整批注");
+	for (const { id } of saved.comments) assert.ok(app.followups[0].text.includes(id));
+
+	const retry = (await app.call("POST", url, batch, token)).body.data;
+	assert.deepEqual(retry.comments, saved.comments);
+	assert.equal(app.followups.length, 1);
+	assert.deepEqual((await app.call("GET", url, undefined, token)).body.data.comments, saved.comments);
 }));
 
 test("POST /design/source：编译失败回 40001 且不落盘；未知 /design 子路径回 404", () => withApp(async ({ app, token, projectId }) => {
