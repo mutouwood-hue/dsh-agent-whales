@@ -3926,6 +3926,52 @@ describe("v2.2 波次 5：whales_flow_read / whales_flow_draw", () => {
     edges: [{ from: "s", to: "chk" }, { from: "chk", to: "map", label: "否" }, { from: "chk", to: "ghost", label: "是" }]
   };
 
+  test("画布关系记录流程图作者、子 Agent 读取及编辑；失败或项目外结果不连线", async () => {
+    const { h, projectId } = await setup();
+    const url = `/agent-whales/api/projects/${projectId}/references`;
+    const worker = { id: "session-worker" };
+    await h.call("POST", `/agent-whales/api/projects/${projectId}/members`, { sessionId: worker.id });
+    const log = [user(1, "将表头缺失标记为失败"), assistant(2, "请重新上传")];
+    h.sessionLogs.set(worker.id, log);
+    const created = await draw(h, flow);
+    assert.equal(created.created, true);
+    assert.equal((await draw(h, { ...flow, flowId: "other" })).created, true);
+
+    async function run(name, args, seq, differentProject) {
+      const tool = h.tools[name];
+      const callId = "op-" + seq;
+      const exec = { agent: worker, name, callId };
+      log.push({ type: "tool/call", seq, data: { callId, name, arguments: args } });
+      let value;
+      await h.listeners["tools/execute"](exec, async () => {
+        const { artifacts } = (await h.call("GET", url)).body.data;
+        if (seq === 3) assert.ok(artifacts.some((row) => row.sessionId === worker.id && row.id === "flow:main" && row.action === "reading"));
+        value = await tool.execute(args, exec);
+      });
+      const blocks = tool.output.render(args, differentProject ? { ...value, projectId: "another-project" } : value);
+      log.push({ type: "tool/result", seq: seq + 1, data: { message: { toolCallId: callId, content: blocks } } });
+      h.listeners["tools/result"](exec, { isError: false });
+      return value;
+    }
+
+    const read = await run("whales_flow_read", { flowId: "main" }, 3);
+    assert.deepEqual(read.flows.map((item) => item.groupId), ["flow:main"]);
+    assert.equal((await run("whales_flow_read", { flowId: "other" }, 5, true)).flows.length, 1);
+    const changed = structuredClone(flow);
+    changed.nodes[1].text = "缺表头？";
+    const write = await run("whales_flow_draw", changed, 7);
+    assert.equal(write.created, false);
+    const failed = await run("whales_flow_draw", { ...flow, flowId: "other", nodes: [] }, 9);
+    assert.equal(failed.drawn, false);
+
+    const { artifacts, canvasRevision } = (await h.call("GET", url)).body.data;
+    assert.equal(canvasRevision, write.rev);
+    assert.deepEqual(artifacts.filter((row) => row.sessionId === worker.id).map(({ id, action }) => [id, action]).sort(),
+      [["flow:main", "edit"], ["flow:main", "read"]]);
+    assert.ok(artifacts.some((row) => row.sessionId === as.agent.id && row.id === "flow:main" && row.action === "create"),
+      "后续编辑不覆盖最初生成者");
+  });
+
   test("flow_read：列出可引用消息编号；非项目会话只读不建项目（flows 空 + 提示）", async () => {
     const { h } = await setup();
     const read = await h.tools.whales_flow_read.execute({}, as);
