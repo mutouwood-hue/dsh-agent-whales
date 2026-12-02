@@ -315,19 +315,28 @@ test("流程图版式：缺坐标的走 dagre（自上而下）、人拖过的�
   assert.ok(fallback.pos["flow:main:chk"].y > fallback.pos["flow:main:s"].y);
 });
 
-test("历史直线流程按阶段排列，保留真实分支和手动位置", () => {
+test("历史沟通统一按里程碑呈现，兼容带标签的边、断开的步骤和已保存的位置", () => {
   const { wbFlowLayout } = api();
-  const nodes = ["first", "scope", "last"].map((id) => ({ id, data: { text: id } }));
-  const edges = [{ data: { source: "first", target: "scope" } }, { data: { source: "scope", target: "last" } }];
+  const nodes = [
+    { id: "first", data: { key: "m2", text: "目标" }, x: 60, y: 110 },
+    { id: "middle", data: { text: "验证后续改动" }, provenance: { sourceMessageIds: ["m10"] } },
+    { id: "last", data: { key: "m21", text: "目前已上线" } }
+  ];
+  const edges = [{ data: { source: "first", target: "middle", label: "范围明确后" } }, { data: { source: "middle", target: "last" } }];
   const group = { flowId: "history-example", nodes: [nodes[2], nodes[0], nodes[1]], edges };
   const layout = wbFlowLayout(group);
-  assert.deepEqual(layout.phases.map((phase) => phase.stage), ["goal", "scope", "current"]);
-  assert.ok(layout.pos.first.y + 48 < layout.pos.scope.y);
-  assert.ok(layout.pos.scope.y + 48 < layout.pos.last.y);
+  assert.deepEqual(layout.phases.map((phase) => phase.stage), ["goal", "work", "current"]);
+  assert.equal(layout.pos.first.x, layout.pos.middle.x);
+  assert.ok(layout.pos.first.y + 48 < layout.pos.middle.y);
+  assert.ok(layout.pos.middle.y + 48 < layout.pos.last.y);
   assert.equal(layout.lastId, "last");
-  assert.equal(wbFlowLayout({ ...group, edges: [edges[0], { data: { source: "first", target: "last", label: "例外" } }] }).phases, undefined);
-  const moved = wbFlowLayout({ ...group, nodes: [{ ...nodes[0], x: 60, y: 110 }, nodes[1], nodes[2]] });
-  assert.deepEqual(moved.pos.first, { x: 60, y: 110 });
+  assert.equal(layout.stages.last, "current");
+  const branched = wbFlowLayout({ ...group, edges: [edges[0], { data: { source: "first", target: "last" } }] });
+  assert.deepEqual(branched.pos, layout.pos, "旧分支按引用消息顺序显示");
+  const disconnected = wbFlowLayout({ ...group, edges: [] }, undefined, "主对话正在处理");
+  assert.deepEqual(disconnected.pos, layout.pos, "运行时保留里程碑位置");
+  assert.ok(disconnected.h > layout.h, "给底部进度留位置");
+  assert.equal(disconnected.liveLabel, "主对话正在处理");
 });
 
 test("新画布：流程图分组、节点和连线进 ReactFlow；AI 角标与证据提示；撤销保留用户编辑", async () => {
