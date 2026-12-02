@@ -27,12 +27,12 @@ function reply(height, wide = false) {
 }
 
 const layout = { htmlLabels: false, useMaxWidth: false, nodeSpacing: 32, rankSpacing: 36, curve: "linear" };
-async function render(source) {
+async function render(source, exporting = false) {
 	const id = ++renderId;
 	try {
 		// Use the DSH theme for every diagram. Front matter and directives can override renderer settings.
 		if (!source.trim() || /^---\s*(?:\r?\n|$)/.test(source.trim()) || source.includes("%%{")) throw new Error("Unsupported Mermaid config");
-		const theme = diagramTheme(colorScheme.matches);
+		const theme = diagramTheme(!exporting && colorScheme.matches);
 		mermaid.initialize({
 			startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true,
 			maxTextSize: 12000, maxEdges: 100, htmlLabels: false,
@@ -46,10 +46,17 @@ async function render(source) {
 		});
 		const { svg } = await mermaid.render("diagram-svg-" + id, source);
 		if (id !== renderId) return;
+		if (exporting) {
+			parent.postMessage({ type: "daw-mermaid-exported", svg }, "*");
+			return;
+		}
 		diagram.innerHTML = svg;
 		measure();
 	} catch {
-		if (id === renderId) reply(0);
+		if (id === renderId) {
+			if (exporting) parent.postMessage({ type: "daw-mermaid-exported", svg: "" }, "*");
+			else reply(0);
+		}
 	}
 }
 
@@ -69,10 +76,13 @@ function measure() {
 }
 
 function receive(event) {
-	if (event.source !== parent || event.data?.type !== "daw-mermaid-source" || typeof event.data.source !== "string") return;
+	if (event.source !== parent || typeof event.data?.source !== "string") return;
+	const exporting = event.data.type === "daw-mermaid-export";
+	if (!exporting && event.data.type !== "daw-mermaid-source") return;
 	window.removeEventListener("message", receive);
 	const source = event.data.source;
-	render(source);
+	render(source, exporting);
+	if (exporting) return;
 	colorScheme.addEventListener("change", () => render(source));
 	window.addEventListener("resize", measure);
 }

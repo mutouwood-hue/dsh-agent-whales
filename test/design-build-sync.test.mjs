@@ -28,7 +28,7 @@ function rebuild() {
 }
 
 test("构建产物与源码同步：重跑 build-design / build-proto 后，lib/client.*.js 逐字节不变", () => {
-	const targets = ["lib/client.design.js", "lib/client.sandbox-runtime.js", "lib/client.proto.js", "lib/client.puck.js"];
+	const targets = ["lib/client.design.js", "lib/client.sandbox-runtime.js", "lib/client.proto.js", "lib/client.puck.js", "lib/design/shadcn-export.json"];
 	const before = new Map();
 	for (const file of targets) {
 		const full = join(pluginDir, file);

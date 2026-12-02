@@ -71,7 +71,7 @@ console.log("lib/client.sandbox-runtime.js", (Buffer.byteLength(runtimeText) / 1
 // ── 2) client.design.js（画布半边，React 外置）────────────────────────────────
 // 内置 shadcn 包也要以 CommonJS 文本送进沙箱；不能把带函数的 raw 对象直接 postMessage。
 const builtinPackResult = await build({
-	stdin: { contents: 'import { shadcnRaw } from "../proto/shadcn-pack.jsx"; module.exports = shadcnRaw;', resolveDir: join(here, "design"), loader: "js" },
+	stdin: { contents: 'import { shadcnRaw } from "../proto/shadcn-pack.jsx"; module.exports = { raw: shadcnRaw };', resolveDir: join(here, "design"), loader: "js" },
 	bundle: true,
 	write: false,
 	format: "cjs",
@@ -83,6 +83,19 @@ const builtinPackResult = await build({
 	nodePaths: [nodeModules]
 });
 const builtinCss = readFileSync(join(here, "proto", "shadcn.generated.css"), "utf8");
+const builtinBundle = builtinPackResult.outputFiles[0].text;
+writeFileSync(join(pluginDir, "lib", "design", "shadcn-export.json"), JSON.stringify({ bundle: builtinBundle, styles: builtinCss }) + "\n");
+const captureResult = await build({
+	entryPoints: [join(here, "design", "capture.js")],
+	bundle: true,
+	write: false,
+	format: "iife",
+	platform: "browser",
+	target: "es2019",
+	minify: true,
+	legalComments: "none",
+});
+const captureLicense = readFileSync(join(nodeModules, "modern-screenshot", "LICENSE"), "utf8").trim();
 const designResult = await build({
 	entryPoints: [join(here, "design", "entry.jsx")],
 	bundle: true,
@@ -97,13 +110,15 @@ const designResult = await build({
 	loader: { ".css": "text", ".jsx": "jsx" },
 	define: {
 		"process.env.NODE_ENV": "\"production\"",
-		"__WHALES_SHADCN_BUNDLE__": JSON.stringify(builtinPackResult.outputFiles[0].text),
-		"__WHALES_SHADCN_CSS__": JSON.stringify(builtinCss)
+		"__WHALES_SHADCN_BUNDLE__": JSON.stringify(builtinBundle),
+		"__WHALES_SHADCN_CSS__": JSON.stringify(builtinCss),
+		"__WHALES_CAPTURE__": JSON.stringify(captureResult.outputFiles[0].text),
 	},
 	nodePaths: [nodeModules]
 });
 const designText = "/* dsh-agent-whales · client.design.js —— 由 tools/flow-chunk/build-design.mjs 生成，勿手改。\n"
-	+ " * 组件工坊：组件 / 画板节点的沙箱预览与在线画布登记。只在画布上出现这两种节点时按需加载。 */\n";
+	+ " * 组件工坊：组件 / 画板节点的沙箱预览与在线画布登记。只在画布上出现这两种节点时按需加载。 */\n"
+	+ "/* modern-screenshot\n" + captureLicense + "\n*/\n";
 const wrapped = designText
 	+ "window.__ModuleLoader__.load({ id: " + JSON.stringify(pkg.name) + ", chunk: \"client.design.js\", factory: function (require) {\n"
 	+ "var module = { exports: {} }; var exports = module.exports;\n"

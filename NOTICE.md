@@ -64,6 +64,10 @@
 
 - `lib/client.mermaid.js` 包含 [Mermaid Tiny](https://github.com/mermaid-js/mermaid) 的官方构建，用于在浏览器本地绘制文档图表。上游许可证和第三方声明见 `lib/LICENSE-mermaid`，构建文件内保留上游版权与许可证声明。
 
+## 画板截图
+
+- `lib/client.design.js` 包含 [modern-screenshot](https://github.com/qq15725/modern-screenshot)（MIT）。上游版权声明和许可证随构建文件分发。
+
 ## 经典皮肤（像素小人）
 
 - 形象：**Martty** 的内置宠物 Liang（`liang-idle.png`、`liang-working.png`）

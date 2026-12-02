@@ -9,6 +9,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { parseExportHtml } from "../lib/design/transfer.js";
+
 const plugin = await import("../lib/index.js");
 process.env.DSH_AGENT_WHALES_PRESET_DIR = mkdtempSync(join(tmpdir(), "aw-design-http-presets-"));
 
@@ -628,6 +630,13 @@ test("内置 shadcn 库节点下也能用 @cds（P3 真机抓到：曾误判成�
 	assert.equal(written.body.data.written, true);
 	const back = await app.call("GET", `/design/source?projectId=${projectId}&kind=component&id=CardWithBadge`, undefined, token);
 	assert.equal(back.body.data.compiledCode.length > 0, true, "要能编译出产物");
+	const url = app.base + "/design/export?projectId=" + encodeURIComponent(projectId) + "&target=comp:CardWithBadge";
+	assert.equal((await fetch(url)).status, 403);
+	const download = await fetch(url, { headers: { "x-whales-token": token } });
+	assert.match(download.headers.get("content-disposition"), /^attachment/);
+	const exported = parseExportHtml(await download.text());
+	assert.equal(exported.payload.pack.embedded, true);
+	assert.equal(exported.payload.components[0].source, src);
 }));
 
 test("pack-api：内置 shadcn 包也要给组件清单（真机验证：agent 抱怨过「没有 api.json，只能猜 props」）", () => withApp(async ({ app, token, projectId }) => {

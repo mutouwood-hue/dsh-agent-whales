@@ -543,6 +543,12 @@ PRD 和技术文档分别使用 `whales-prd` 和 `whales-technical-doc`。后台
 
 需求的可测试场景和技术方案结构参考 [GitHub Spec Kit](https://github.com/github/spec-kit/tree/main/templates)，重要架构选择参考 [ADR](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)。按需读者评审参考 [Anthropic Doc Co-Authoring](https://github.com/anthropics/skills/blob/main/skills/doc-coauthoring/SKILL.md)。
 
+### 导出画板和文档
+
+- 画板和组件在卡片内选择「导出」。交互 HTML 可离线打开，画板的关联页面可以继续跳转。PNG 导出当前预览的完整画板，PDF 通过打印窗口保存。使用受控组件包的设计可导出 PNG 或 PDF。
+- PRD 和技术文档在对话交付、会话草稿或画布详情中选择「导出」。Markdown 保留正文和图表源码。HTML 和 PDF 保留表格、可渲染的 Mermaid 图表及分栏。外部 PRD 导出已保存的摘要、来源链接和验收标准。
+- 聊天交付和确认稿按当时保存的版本导出。
+
 ### 需求主线 P0：需求实体与阶段推导（2026-11-19，设计稿见 `docs/plans/需求主线-业务流设计.md`）
 
 **在对话里交付 PRD**。`whales_requirement` 的 `create` / `update` 接受 `prd`。用 `markdown` 写正文，用 `file` 读取工作区里的 Markdown 文件，或用 `url` 关联已有 Notion 或网页文档并可选填摘要。新版本附在当前回复下方。点「在画布中打开」会进入该需求的审查面板；在那里也能编辑 PRD 或从文件刷新。聊天里保留本轮保存的内容，画布展示当前版。

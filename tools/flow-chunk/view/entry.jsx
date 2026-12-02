@@ -11,6 +11,7 @@
 import * as React from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { ViewUi, WidgetCard, DEEP_VIEW_CSS } from "./react/index.js";
+import { DocumentExportMenu } from "./document-export.jsx";
 
 const { useState, useRef, useEffect } = React;
 
@@ -169,6 +170,10 @@ export function MiniMarkdown({ text, allowLinks, allowColumns, Diagram, translat
 }
 
 const UI = { t, Markdown: MiniMarkdown };
+
+export function DocumentExport(props) {
+	return jsx(DocumentExportMenu, { ...props, Markdown: MiniMarkdown });
+}
 
 export const VIEW_CSS = DEEP_VIEW_CSS + `
 .daw-document,.daw-document .daw-md{min-width:0;overflow:auto}
