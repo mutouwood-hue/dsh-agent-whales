@@ -162,6 +162,7 @@ async function failedSetup(c, { ownerSessionId, taskOwner, diagnosis }) {
   const run = (await c.app.call("POST", `${c.b}/requirements/${req.reqId}/e2e`, {}, c.token)).body.data.run;
   const rb = `${c.b}/e2e/${run.runId}`;
   await c.app.call("POST", `${rb}/shots/c2`, { name: "s.png", data: PNG.toString("base64") }, c.token);
+  await c.app.call("PUT", `${rb}/results/c3`, { status: "passed", note: "核对导入页原型" }, c.token);
   await c.app.call("PUT", `${rb}/results/c1`, { status: "passed" }, c.token);
   await c.app.call("PUT", `${rb}/results/c2`, { status: "failed", note: "找不到映射建议", diagnosis: { kind: diagnosis, reason: "x" } }, c.token);
   assert.equal((await c.app.call("POST", `${rb}/finish`, {}, c.token)).body.code, 200);

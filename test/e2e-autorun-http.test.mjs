@@ -128,7 +128,7 @@ test("自动触发：最后一个任务报完工才建运行；先报的不建�
     assert.equal(last.e2eRun.delivered, undefined, "手动驱动没有执行器，不通知");
     const runs = await runsOf(c, w);
     assert.equal(runs.length, 1);
-    assert.deepEqual([runs[0].status, runs[0].total, runs[0].designVersion], ["queued", 2, 1]);
+    assert.deepEqual([runs[0].status, runs[0].total, runs[0].designVersion], ["queued", 3, 1]);
     assert.equal(c.app.followups.length, 0);
     assert.equal((await reqView(c, w)).stage, "accept", "任务全完工、运行没结论 → 验收");
     // 再有 report（改写 summary）不会重复建：已有没结束的运行
@@ -179,11 +179,13 @@ test("自动触发的不该触发情形：手动触发 / 设计有待确认的�
     const confirmed = await c.app.call("POST", `${c.b}/requirements/${w.req.reqId}/confirm-design`, { expectedRevision: (await reqView(c, w)).revision }, c.token);
     assert.equal(confirmed.body.code, 200, JSON.stringify(confirmed.body));
     const again = await done(c, t2.taskId);
-    assert.ok(again.e2eRun, "设计确认后、任务全完工、自动触发 → 建运行");
+    assert.equal(again.e2eRun, undefined, "v1 任务完工不触发 v2 验收");
+    const current = (await c.app.call("POST", "/tasks", { projectId: c.projectId, requirementId: w.req.reqId, subject: "按 v2 开发" }, c.token)).body.data.task;
+    assert.ok((await done(c, current.taskId)).e2eRun, "v2 任务完工触发本版验收");
     const runId = (await runsOf(c, w))[0].runId;
-    for (const caseId of ["c1", "c2"]) await c.app.call("PUT", `${c.b}/e2e/${runId}/results/${caseId}`, { status: "passed" }, c.token);
+    for (const caseId of ["c1", "c2", "c3"]) await c.app.call("PUT", `${c.b}/e2e/${runId}/results/${caseId}`, { status: "passed" }, c.token);
     await c.app.call("POST", `${c.b}/e2e/${runId}/finish`, {}, c.token);
-    assert.equal((await done(c, t2.taskId)).e2eRun, undefined, "已经跑过且通过，再报完工不重复跑");
+    assert.equal((await done(c, current.taskId)).e2eRun, undefined, "已经跑过且通过，再报完工不重复跑");
     assert.equal((await runsOf(c, w)).length, 1);
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
 });
@@ -237,6 +239,7 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     assert.equal((await reqView(c, w)).stage, "accept");
     // 2) 执行器上报：c1 通过，c2 失败（初判 code）并结束
     await tool.execute({ runId: run1, caseId: "c1", status: "passed" }, asExec);
+    await tool.execute({ runId: run1, caseId: "c3", status: "passed" }, asExec);
     const reported = await tool.execute({ runId: run1, caseId: "c2", status: "failed", note: "找不到映射建议", diagnosis: { kind: "code", reason: "实现缺失" }, shots: [shot], finish: true }, asExec);
     assert.equal(reported.runStatus, "failed");
     let view = await reqView(c, w);
@@ -263,6 +266,7 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     // 5) 这一轮全部通过 → 需求通过、待办消失；之后再报完工不会重复跑
     const run2 = again.e2eRun.runId;
     await tool.execute({ runId: run2, caseId: "c1", status: "passed" }, asExec);
+    await tool.execute({ runId: run2, caseId: "c3", status: "passed" }, asExec);
     await tool.execute({ runId: run2, caseId: "c2", status: "passed", finish: true }, asExec);
     view = await reqView(c, w);
     assert.equal(view.stage, "passed");
@@ -285,6 +289,7 @@ test("手动建运行也会清掉「待重跑」标记：回流后人手动开�
     const run = (await c.app.call("POST", w.runs, {}, c.token)).body.data.run;
     await c.app.call("PUT", `${c.b}/e2e/${run.runId}/results/c1`, { status: "failed", note: "x", diagnosis: { kind: "code", reason: "x" } }, c.token);
     await c.app.call("PUT", `${c.b}/e2e/${run.runId}/results/c2`, { status: "passed" }, c.token);
+    await c.app.call("PUT", `${c.b}/e2e/${run.runId}/results/c3`, { status: "passed" }, c.token);
     await c.app.call("POST", `${c.b}/e2e/${run.runId}/finish`, {}, c.token);
     assert.equal((await c.app.call("POST", `${c.b}/e2e/${run.runId}/reflow`, {}, c.token)).body.code, 200);
     assert.equal((await reqView(c, w)).rerunPending, true);
@@ -292,5 +297,111 @@ test("手动建运行也会清掉「待重跑」标记：回流后人手动开�
     const manual = await c.app.call("POST", w.runs, {}, c.token);
     assert.equal(manual.body.code, 200, JSON.stringify(manual.body));
     assert.equal((await reqView(c, w)).rerunPending, false);
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("确认条目只汇总本版测试、截图和任务回报，v1 正在运行时可独立验收 v2", async () => {
+  const c = await base();
+  async function call(method, path, body) {
+    const { body: response } = await c.app.call(method, path, body, c.token);
+    assert.equal(response?.code, 200, JSON.stringify(response));
+    return response.data;
+  }
+  try {
+    const reqs = c.b + "/requirements";
+    const { requirement } = await call("POST", reqs, { title: "退款", prd: { markdown: "保留退款原因。\n## 待确认\n短信通知。" } });
+    const req = reqs + "/" + requirement.reqId;
+    const url = c.b + "/development-basis";
+    const runs = req + "/e2e";
+    const items = async (version) => (await call("GET", runs + (version ? "?version=" + version : "?verification=1"))).verification;
+    const state = async () => (await call("GET", req)).requirement.stage;
+    const runPath = (id) => c.b + "/e2e/" + id;
+    const tech = { id: "note:contract", kind: "note", data: { draftKind: "technical", title: "退款接口", markdown: "重复提交返回 207。" } };
+    const board = { id: "proto:retry", kind: "prototype", data: { requirementId: requirement.reqId, title: "失败时原位重试", puck: { content: [] } } };
+    async function save(...upsert) {
+      const { rev } = await call("GET", "/canvas?projectId=" + c.projectId);
+      await call("POST", "/canvas/elements", { projectId: c.projectId, expectedRevision: rev, upsert });
+    }
+    async function confirm() {
+      const { choices } = await call("GET", url);
+      const input = { reqId: requirement.reqId, sources: choices.map(({ id, signature }) => ({ id, signature })) };
+      const preview = await call("POST", url, { ...input, action: "preview" });
+      return (await call("POST", url, { ...input, action: "confirm", expectedRevision: preview.revision, digest: preview.digest })).version;
+    }
+    await save(tech, board);
+    assert.equal(await confirm(), 1);
+    const first = await items();
+    assert.deepEqual(first.map((r) => r.title).sort(), ["保留退款原因。", "重复提交返回 207。", "失败时原位重试"].sort());
+    assert.ok(first.every((r) => r.status === "pending" && !r.tests.length));
+    const [prd, contract, design] = ["prd", tech.id, board.id].map((id) => first.find((r) => r.sourceId === id).id);
+
+    const { task } = await call("POST", "/tasks", { projectId: c.projectId, requirementId: requirement.reqId, subject: "退款接口" });
+    await call("POST", "/tasks/" + task.taskId + "/commands", { projectId: c.projectId, action: "assign", owner: "session-b", expectedRevision: 1, requestId: "contract" });
+    const read = { action: "basis_get", taskId: task.taskId };
+    const worker = c.app.tools.whales_requirement;
+    const actor = { agent: { id: "session-b" } };
+    const basis = await worker.execute(read, actor);
+    assert.deepEqual(basis.verificationItems.map((r) => r.id), first.map((r) => r.id));
+    const artifact = { kind: "file", ref: "tests/refund.contract.test.js", checkIds: [contract] };
+    const report = { action: "handoff_report", taskId: task.taskId, expectedRevision: basis.revision, report: { status: "draft", artifacts: [artifact] } };
+    await assert.rejects(worker.execute(report, { agent: { id: "session-exec" } }), /40301/);
+    await assert.rejects(worker.execute({ ...report, report: { status: "done", artifacts: [{ ...artifact, checkIds: ["other"] }] } }, actor), /40000/);
+    const draft = await worker.execute(report, actor);
+    const reported = (await items()).find((r) => r.id === contract);
+    assert.deepEqual(reported.artifacts.map((a) => a.ref), [artifact.ref]);
+    assert.equal(reported.status, "pending");
+
+    // Even with a changed working document, the v1 run still describes the frozen 207 rule.
+    await save({ ...tech, data: { ...tech.data, markdown: "重复提交返回 409。" } });
+    assert.equal((await c.app.call("GET", runs + "?version=1")).body.code, 40301);
+    const { run: initial } = await call("POST", runs, { expectedVersion: 1 });
+    assert.deepEqual(initial.cases.map((row) => row.title), first.map((r) => r.title));
+    for (const entry of initial.cases) await call("PUT", runPath(initial.runId) + "/results/" + entry.caseId, { status: "passed", note: "v1 回归通过" });
+    await call("POST", runPath(initial.runId) + "/finish", {});
+    assert.ok((await items()).every((r) => r.status === "passed"));
+    const { run: late } = await call("POST", runs, { expectedVersion: 1, cases: [{ title: "重复请求并发测试", checkIds: [contract] }] });
+    assert.equal(await confirm(), 2);
+    let current = await items();
+    assert.deepEqual(current.map((r) => r.id), first.map((r) => r.id));
+    assert.ok(current.every((r) => r.status === "pending" && !r.tests.length && !r.artifacts.length));
+    assert.equal(current.find((r) => r.id === contract).title, "重复提交返回 409。");
+    const stale = await c.app.call("POST", runs, { expectedVersion: 1 }, c.token);
+    assert.match(stale.body.msg, /版本已变化/);
+    const { run: partial } = await call("POST", runs, { expectedVersion: 2, cases: [{ title: "保留字段并显示重试", checkIds: [prd, design] }] });
+    assert.deepEqual(partial.taskIds, []);
+
+    const shot = "retry-v2.png";
+    await call("POST", runPath(partial.runId) + "/shots/c1", { name: shot, data: PNG.toString("base64") });
+    await call("PUT", runPath(partial.runId) + "/results/c1", { status: "passed", note: "refund-ui.spec.js" });
+    await call("POST", runPath(partial.runId) + "/finish", {});
+    assert.equal(await state(), "accept", "视觉测试通过，接口契约仍缺验证");
+    await call("POST", runPath(late.runId) + "/shots/c1", { name: "v1.png", data: PNG.toString("base64") });
+    await call("PUT", runPath(late.runId) + "/results/c1", { status: "failed", note: "v1 仍返回 500" });
+    await call("POST", runPath(late.runId) + "/finish", {});
+    assert.match((await c.app.call("POST", runPath(late.runId) + "/reflow", {}, c.token)).body.msg, /历史版本/);
+    assert.equal((await items(1)).find((r) => r.id === contract).status, "failed");
+    await call("POST", runPath(late.runId) + "/results/c1/accept", {});
+    await worker.execute({ ...report, expectedRevision: draft.revision, report: { ...report.report, status: "done" } }, actor);
+    current = await items();
+    const pending = current.find((r) => r.id === contract);
+    assert.deepEqual([pending.status, pending.tests.length, pending.artifacts.length], ["pending", 0, 0]);
+    assert.equal(await state(), "accept");
+    for (const id of [prd, design]) {
+      const [evidence] = current.find((r) => r.id === id).tests;
+      assert.deepEqual([evidence.runId, evidence.title, evidence.note, evidence.shots], [partial.runId, "保留字段并显示重试", "refund-ui.spec.js", [shot]]);
+    }
+    const historical = (await items(1)).find((r) => r.id === contract);
+    assert.equal(historical.status, "accepted");
+    assert.deepEqual(historical.tests.find((r) => r.runId === late.runId).shots, ["v1.png"]);
+    assert.equal((await call("GET", runs)).runs.length, 3, "v1 的迟到完工没有为 v2 新建运行");
+    const { run: unlinked } = await call("POST", runs, { expectedVersion: 2, cases: ["重复请求返回 409。"] });
+    await call("PUT", runPath(unlinked.runId) + "/results/c1", { status: "passed" });
+    await call("POST", runPath(unlinked.runId) + "/finish", {});
+    assert.equal((await items()).find((r) => r.id === contract).status, "pending", "旧格式用例即使同名也不能猜测覆盖");
+    const { run: final } = await call("POST", runs, { expectedVersion: 2, cases: [{ title: "重复请求并发测试", checkIds: [contract] }] });
+    await call("PUT", runPath(final.runId) + "/results/c1", { status: "passed", note: "两个并发请求，第二个返回 409" });
+    await call("POST", runPath(final.runId) + "/finish", {});
+    assert.equal(await state(), "passed");
+    assert.equal((await items()).find((r) => r.id === contract).tests[0].runId, final.runId);
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
 });

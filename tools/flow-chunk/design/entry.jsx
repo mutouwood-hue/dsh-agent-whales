@@ -15,19 +15,25 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { sandboxSrcdoc, SANDBOX_CSP } from "../../../lib/design/sandbox.js";
 
+import { buildExportHtml, isControlledDesignPack, usesDesignPack } from "../../../lib/design/transfer.js";
+import { ArtifactExport, downloadArtifact, escapeArtifactHtml, printArtifact } from "../artifact-export.js";
+
 const { useCallback, useEffect, useMemo, useRef, useState } = React;
 const API = "/agent-whales/api";
 const BUILTIN_BUNDLE = typeof __WHALES_SHADCN_BUNDLE__ === "string" ? __WHALES_SHADCN_BUNDLE__ : "";
 const BUILTIN_CSS = typeof __WHALES_SHADCN_CSS__ === "string" ? __WHALES_SHADCN_CSS__ : "";
 
+const CAPTURE_CODE = typeof __WHALES_CAPTURE__ === "string" ? __WHALES_CAPTURE__ : "";
+
 // ── 运行时与组件包文本（Chunk 级缓存，避免每个沙箱岛重复拉取）─────────────────
 const runtimeCache = new Map(); // "" -> Promise<string>
 const packCache = new Map(); // packId -> Promise<{ bundle, styles, raw, api, manifest }>
 
-function fetchDesign(url, options) {
+function fetchDesign(url, options, allowMissing = false) {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), 12000);
 	return fetch(url, { ...options, signal: controller.signal }).then(async (response) => {
+		if (allowMissing && response.status === 404) return "";
 		if (!response.ok) throw new Error("设计资源加载失败（" + response.status + "）");
 		// 读完响应体才解除超时，防止头已到达但内容一直挂起。
 		return url.includes("/design/source?") ? response.json() : response.text();
@@ -56,7 +62,7 @@ function loadPackText(packId) {
 		}
 		const [bundle, styles] = await Promise.all([
 			fetchDesign(base + "/bundle.js").catch((error) => { throw new Error("组件包「" + id + "」加载失败：" + error.message); }),
-			fetchDesign(base + "/styles.css").catch((error) => { throw new Error("组件包「" + id + "」的样式表加载失败：" + error.message); })
+			fetchDesign(base + "/styles.css", undefined, true).catch((error) => { throw new Error("组件包「" + id + "」的样式表加载失败：" + error.message); })
 		]);
 		return { bundle: bundle, styles: styles, api: null, builtin: false };
 	})();
@@ -89,6 +95,7 @@ function createSandboxHost(frame, options) {
 	let bootResolve = null;
 	let initResolve = null;
 	let renderResolve = null;
+	let captureRequest = null;
 	const timers = new Set();
 	const bootId = nextNonce();
 	const timeoutMs = opts.timeoutMs || 8000;
@@ -108,6 +115,10 @@ function createSandboxHost(frame, options) {
 			return;
 		}
 		if (data.nonce !== nonce) return;
+		if (data.type === "captured" && event.source === frame.contentWindow && captureRequest?.id === data.requestId) {
+			captureRequest.done(data);
+			return;
+		}
 		if (data.type === "ready") { ready = true; if (initResolve) initResolve(data.info || {}); return; }
 		if (data.type === "rendered") { if (renderResolve) { const done = renderResolve; renderResolve = null; done(data); } return; }
 		if (data.type === "resize") { opts.onResize?.(data.height); return; }
@@ -140,6 +151,7 @@ function createSandboxHost(frame, options) {
 	function render(spec) {
 		if (destroyed || !ready) return Promise.resolve({ ok: false, error: "沙箱还没就绪" });
 		if (renderResolve) renderResolve({ ok: false, cancelled: true });
+		captureRequest?.done({ error: "画板正在重新渲染" });
 		nonce = nextNonce();
 		return waitFor((done) => {
 			renderResolve = done;
@@ -151,11 +163,23 @@ function createSandboxHost(frame, options) {
 	}
 	return {
 		init, render,
+		capture: async function () {
+			if (!ready || destroyed || captureRequest) throw new Error("预览尚未就绪");
+			const id = nextNonce();
+			const result = await waitFor((done) => {
+				captureRequest = { id, done };
+				frame.contentWindow.postMessage({ type: "capture", nonce, requestId: id, code: CAPTURE_CODE }, "*");
+			}, "导出图片超时");
+			captureRequest = null;
+			if (result.error || !/^data:image\/png;base64,[A-Za-z0-9+/]/.test(result.url || "")) throw new Error(result.error || "没有生成 PNG 图片");
+			return result;
+		},
 		setPickMode: function (enabled) { if (ready && !destroyed) frame.contentWindow.postMessage({ type: "pick-mode", nonce, enabled: Boolean(enabled) }, "*"); },
 		destroy: function () {
 			destroyed = true;
 			window.removeEventListener("message", onMessage);
 			for (const done of [bootResolve, initResolve, renderResolve]) if (done) done({ ok: false, cancelled: true });
+			captureRequest?.done({ error: "预览已关闭" });
 			for (const timer of timers) clearTimeout(timer);
 			timers.clear();
 		},
@@ -208,9 +232,92 @@ async function loadCompiled(projectId, kind, id, depth, token, ancestors = [], p
 	for (const child of children) {
 		if (!child) throw new Error("拿不到依赖组件的编译产物");
 		for (const dep of child.deps) deps.set(dep.name, dep);
-		deps.set(child.name, { name: child.name, code: child.code });
+		deps.set(child.name, { name: child.name, code: child.code, meta: child.meta, source: child.source, projectCss: child.projectCss });
 	}
-	return { name: id, code: entity.compiledCode || "", deps: Array.from(deps.values()), meta: entity.meta, source: entity.source, packId: entity.packId };
+	return { name: id, code: entity.compiledCode || "", deps: Array.from(deps.values()), meta: entity.meta, source: entity.source, projectCss: entity.projectCss, packId: entity.packId };
+}
+
+function exportComponent(entity) {
+	const { name, meta, source, projectCss } = entity;
+	return { name, title: meta?.title || name, description: meta?.description, imports: meta?.imports,
+		propsSchema: meta?.propsSchema, examples: meta?.examples, tweaks: meta?.tweaks, source, projectCss };
+}
+
+async function designExportHtml({ projectId, kind, id, title, packId, token, delivery, rendered, props, labels }) {
+	const [runtime, pack, manifest] = await Promise.all([
+		loadRuntimeText(),
+		loadPackText(packId),
+		!packId || packId === "shadcn" ? { id: "shadcn", license: "MIT" }
+			: fetch(API + "/component-packs").then((response) => response.json())
+				.then((body) => body.data?.packs?.find((row) => row.id === packId) || { id: packId }, () => ({ id: packId }))
+	]);
+	const controlled = isControlledDesignPack(manifest);
+	const compiled = {};
+	const dependencies = {};
+	const components = new Map();
+	const artboards = [];
+	if (delivery) {
+		const boardsById = new Map(delivery.boards.map((board) => [board.id, board]));
+		const seen = new Set();
+		function addBoard(boardId) {
+			if (seen.has(boardId)) return;
+			seen.add(boardId);
+			const board = boardsById.get(boardId);
+			if (!board?.code) return;
+			artboards.push({ artboardId: board.id, title: board.title, width: board.width, links: board.links });
+			compiled[board.id] = board.code;
+			dependencies[board.id] = board.dependencies;
+			for (const name of board.dependencies) compiled[name] = delivery.modules[name];
+			for (const target of board.links) addBoard(target);
+		}
+		addBoard(id);
+	} else {
+		const seen = new Set();
+		async function add(entity, targetKind) {
+			if (!entity?.code) throw new Error(labels.unavailable);
+			const name = entity.name;
+			compiled[name] = entity.code;
+			const deps = entity.deps || [];
+			dependencies[name] = deps.map((dep) => dep.name);
+			for (const dep of deps) {
+				compiled[dep.name] = dep.code;
+				components.set(dep.name, exportComponent(dep));
+			}
+			if (targetKind === "component") { components.set(name, exportComponent(entity)); return; }
+			const { meta, source, projectCss } = entity;
+			const links = Array.isArray(meta?.links) ? meta.links : [];
+			artboards.push({ artboardId: name, title: meta?.title || name, width: meta?.width, links, source, projectCss });
+			for (const target of links) {
+				if (seen.has(target)) continue;
+				seen.add(target);
+				const linked = await loadCompiled(projectId, "artboard", target, 0, token, [], packId);
+				if (linked) await add(linked, "artboard");
+			}
+		}
+		seen.add(id);
+		await add(rendered, kind);
+	}
+	if (controlled && Object.values(compiled).some(usesDesignPack)) throw new Error(labels.controlled);
+	return buildExportHtml({
+		components: [...components.values()], artboards, entry: { kind, id, title }, props, compiled, dependencies, runtime,
+		pack: { ...pack, ...manifest, controlled }, srcdoc: sandboxSrcdoc(), previewOnly: Boolean(delivery),
+	});
+}
+
+const defaultExportLabels = {
+	action: "导出", working: "正在导出…", interactive: "交互 HTML", pdf: "PDF（打印）",
+	popup: "打印窗口被拦截，请允许弹出窗口后重试。", unavailable: "预览尚未就绪，请重新渲染后再试。",
+	failed: "导出失败", controlled: "该设计使用受控组件包，请导出 PNG 或 PDF。",
+};
+
+function DesignExport({ target, exportRef, labels = defaultExportLabels }) {
+	return React.createElement(ArtifactExport, {
+		target, labels, options: [["html", labels.interactive], ["png", "PNG"], ["pdf", labels.pdf]],
+		runExport: (format, popup) => {
+			if (!exportRef.current) throw new Error(labels.unavailable);
+			return exportRef.current(format, popup);
+		},
+	});
 }
 
 // ── 节点：组件 / 画板 ────────────────────────────────────────────────────────
@@ -297,6 +404,7 @@ function retryDesign(projectId, setRevision) {
  */
 function SandboxPreview(props) {
 	const { projectId, kind, id, title, packId, entry, width, scale, maxHeight, exampleIndex, onReport, onNavigate, sourceHash, token, mode, onChanged, snapshot, interactive, renderRevision } = props;
+	const { exportRef, exportLabels = defaultExportLabels, delivery } = props;
 	const frameRef = useRef(null);
 	const hostRef = useRef(null);
 	const [state, setState] = useState({ status: "loading", error: "", info: null });
@@ -450,13 +558,34 @@ function SandboxPreview(props) {
 				});
 				if (!live) return;
 				if (result.ok) host.setPickMode(interactionRef.current !== "view");
+				if (result.ok && exportRef) exportRef.current = async (format, popup) => {
+					if (format === "html") {
+						const html = await designExportHtml({ projectId, kind, id, title, packId: compiled.packId || packId, token, delivery, rendered: compiled, props: entry?.props, labels: exportLabels });
+						downloadArtifact(title || id, "html", html, "text/html;charset=utf-8");
+						return;
+					}
+					const image = await host.capture();
+					if (format === "png") { downloadArtifact(title || id, "png", image.url); return; }
+					if (!Number.isFinite(image.width) || !Number.isFinite(image.height) || image.width <= 0 || image.height <= 0) throw new Error(exportLabels.failed);
+					const heading = escapeArtifactHtml(title || id);
+					await printArtifact(popup, '<!doctype html><meta charset="utf-8"><title>' + heading + '</title>'
+						+ '<style>@page{size:' + image.width + 'px ' + image.height + 'px;margin:0}body{margin:0}img{display:block;width:100%;height:auto}</style>'
+						+ '<img alt="' + heading + '" src="' + escapeArtifactHtml(image.url) + '">');
+				};
 				setState({ status: result.ok ? "ok" : "error", error: result.error || "", info: result });
 				if (typeof onReport === "function") onReport(result);
 			} catch (error) {
 				if (live) setState({ status: "error", error: String(error && error.message || error), info: null });
 			}
 		})();
-		return () => { live = false; host.destroy(); if (hostRef.current === host) hostRef.current = null; };
+		return () => {
+			live = false;
+			host.destroy();
+			if (hostRef.current === host) {
+				hostRef.current = null;
+				if (exportRef) exportRef.current = null;
+			}
+		};
 		// entry 变化（切 examples）要重渲染：用 entryKey 而不是对象（对象每次都是新的）
 	}, [projectId, kind, id, packId, sourceHash, entry && entry.key, exampleIndex, localRev, snapshot, token, renderRevision]);
 
@@ -536,6 +665,8 @@ function SandboxPreview(props) {
 /** 组件节点：卡头 + 沙箱预览（可切 examples）。 */
 export function DesignComponentNode(props) {
 	const data = (props.data && props.data.original) || {};
+	const exportRef = useRef(null);
+	const exportLabels = props.data?.exportLabels;
 	const name = typeof data.name === "string" ? data.name : "";
 	const title = typeof data.title === "string" ? data.title : name;
 	// 这些字段是 client.js 放进**节点 data** 的（React Flow 只把 data 放进 props.data）
@@ -575,6 +706,7 @@ export function DesignComponentNode(props) {
 			React.createElement("span", { style: chrome.tag }, "AI · 组件"),
 			React.createElement("span", { style: chrome.muted }, name),
 			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
+			React.createElement(DesignExport, { target: entry.key, exportRef, labels: exportLabels }),
 			typeof data.onEdit === "function" ? React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, (data.labels && data.labels.edit) || "编辑") : null,
 			React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "annotate" ? "view" : "annotate"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "annotate") }, mode === "annotate" ? "退出标注" : ((data.labels && data.labels.annotate) || "标注")),
 			React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "edit" ? "view" : "edit"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "edit") }, mode === "edit" ? "退出直接改" : ((data.labels && data.labels.editDirect) || "直接改")),
@@ -619,7 +751,7 @@ export function DesignComponentNode(props) {
 		React.createElement("div", { className: "nodrag nowheel", style: { minHeight: 0, flex: 1, overflow: "auto" } }, React.createElement(SandboxPreview, {
 			renderRevision, projectId: projectId, kind: "component", id: name, title: title, packId: props.data?.packId || data.packId, token: (props.data && props.data.token) || props.token,
 			entry: entry, exampleIndex: activeExample, sourceHash: data.sourceHash, width: "desktop", scale: (frameBox.width - 2) / PAGE_WIDTH.desktop, maxHeight: props.maxHeight || (frameBox.style.height ? undefined : 360),
-			mode: mode, onChanged: data.onDesignChanged
+			mode: mode, onChanged: data.onDesignChanged, exportRef, exportLabels
 		})), frameBox.handle
 	);
 }
@@ -627,6 +759,8 @@ export function DesignComponentNode(props) {
 /** 画板节点：整页预览（宽度按 desktop / mobile）。 */
 export function DesignArtboardNode(props) {
 	const data = (props.data && props.data.original) || {};
+	const exportRef = useRef(null);
+	const exportLabels = props.data?.exportLabels;
 	const artboardId = typeof data.artboardId === "string" ? data.artboardId : "";
 	const title = typeof data.title === "string" ? data.title : artboardId;
 	// 这些字段是 client.js 放进**节点 data** 的（React Flow 只把 data 放进 props.data）
@@ -677,6 +811,7 @@ export function DesignArtboardNode(props) {
 			!props.review && data.requirementId ? React.createElement("span", { style: chrome.muted }, "· 需求 " + String(data.requirementId).slice(0, 12)) : null,
 			!linked && typeof data.onEdit === "function" ? React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, labels.edit || "编辑") : null,
 			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
+			React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels }),
 			React.createElement("div", { className: "daw-wb-board-tools", role: "group", "aria-label": labels.toolGroup || "画板工具" },
 				button(mode === "annotate" ? "退出标注" : (labels.annotate || "标注"), "annotate"),
 				button(mode === "edit" ? "退出直接改" : (labels.editDirect || "直接改"), "edit")),
@@ -694,7 +829,7 @@ export function DesignArtboardNode(props) {
 		}, React.createElement(SandboxPreview, {
 			renderRevision, projectId, kind: "artboard", id: current, title: currentTitle, packId: props.data?.packId || currentData.packId || data.packId, token,
 			entry: { key: current + "-0", props: {} }, sourceHash: currentData.sourceHash, width, scale,
-			onNavigate: goTo, interactive: true, mode, onChanged: props.data?.onDesignChanged || data.onDesignChanged
+			onNavigate: goTo, interactive: true, mode, onChanged: props.data?.onDesignChanged || data.onDesignChanged, exportRef, exportLabels
 		})), frameBox.handle
 	);
 }
@@ -702,6 +837,7 @@ export function DesignArtboardNode(props) {
 /** 聊天回合引用交付时保存的代码与依赖，实时画布继续使用当前版本。 */
 export function DesignChatPreview(props) {
 	const delivery = props.delivery;
+	const exportRef = useRef(null);
 	const viewport = useRef(null);
 	const dialog = useRef(null);
 	const inlineStage = useRef(null);
@@ -732,13 +868,15 @@ export function DesignChatPreview(props) {
 	if (!board) return null;
 	const scale = Math.min(1, availableWidth / PAGE_WIDTH[board.width === "mobile" ? "mobile" : "desktop"]);
 	const content = React.createElement("div", { ref: viewport, style: { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden" } },
+		props.fullscreen ? null : React.createElement("div", { style: { justifySelf: "end", padding: "6px 10px" } },
+			React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels })),
 		trail.length > 1 ? React.createElement("button", {
 			type: "button", className: "daw-wb-btn", "data-variant": "ghost",
 			onClick: () => setTrail((previous) => previous.slice(0, -1))
 		}, props.backLabel || "返回上一屏") : null,
 		React.createElement(SandboxPreview, {
 			projectId: delivery.projectId, kind: "artboard", id: board.id, title: board.title,
-			packId: delivery.packId, width: board.width, scale, interactive: true, snapshot, renderRevision: String(props.renderRevision || 0) + ":" + localRevision,
+			packId: delivery.packId, width: board.width, scale, interactive: true, snapshot, delivery, exportRef, exportLabels: props.exportLabels, renderRevision: String(props.renderRevision || 0) + ":" + localRevision,
 			onNavigate: (target) => {
 				if (target !== board.id && board.links.includes(target) && delivery.boards.some((item) => item.id === target)) setTrail((previous) => [...previous, target]);
 			}
@@ -756,6 +894,7 @@ export function DesignChatPreview(props) {
 			React.createElement("header", { style: { ...chrome.head, cursor: "default", flexShrink: 0 } },
 				React.createElement("strong", { style: { flex: 1, minWidth: 0, whiteSpace: "normal" } }, board.title || board.id),
 				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: () => setLocalRevision((value) => value + 1) }, "重新渲染"),
+				React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels }),
 				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: () => props.onCloseFullscreen?.() }, props.closeLabel || "关闭")),
 			React.createElement("div", { ref: fullStage, className: "nowheel", style: { flex: 1, minHeight: 0, overflow: "auto", background: "#f5f6f8" } })
 		))

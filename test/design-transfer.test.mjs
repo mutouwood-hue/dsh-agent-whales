@@ -6,7 +6,7 @@
 //   ③ 未知 formatVersion 直接拒（不做「尽力而为」的兼容）。
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildExportHtml, parseExportHtml, planImport, uniqueImportName, EXPORT_FORMAT, EXPORT_FORMAT_VERSION, isKnownFormatVersion } from "../lib/design/transfer.js";
+import { buildExportHtml, isControlledDesignPack, parseExportHtml, planImport, uniqueImportName, EXPORT_FORMAT, EXPORT_FORMAT_VERSION, isKnownFormatVersion } from "../lib/design/transfer.js";
 
 const COMPONENT = { name: "ApprovalTimeline", title: "审批时间线", source: 'import { Badge } from "@cds";\nexport default function ApprovalTimeline(){ return <div/>; }', imports: [] };
 const BOARD = { artboardId: "approval-page", title: "审批页", width: "desktop", source: "export default function Board(){ return <div/>; }", links: ["next-page"] };
@@ -55,6 +55,15 @@ test("导出：宽松许可的包（内置 shadcn，MIT）总能带代码，不�
 	const html = buildExportHtml(baseInput());
 	assert.equal(html.includes("BUILTIN_BUNDLE"), true);
 	assert.equal(parseExportHtml(html).payload.pack.embedded, true);
+});
+
+test("历史交付的交互 HTML 保留运行数据，导入器拒绝缺少源码的快照", () => {
+	const html = buildExportHtml(baseInput({ previewOnly: true, dependencies: { "approval-page": ["ApprovalTimeline"] } }));
+	assert.match(html, /id="whales-design-preview"/);
+	assert.match(html, /"dependencies":\{"approval-page":\["ApprovalTimeline"\]\}/);
+	assert.equal(parseExportHtml(html).ok, false);
+	assert.equal(isControlledDesignPack({ license: "MIT", controlled: true }), true);
+	assert.equal(isControlledDesignPack({ license: "MIT" }), false);
 });
 
 test("导出：源码里的 </script> 不能把 JSON 段提前闭合（防注入）", () => {

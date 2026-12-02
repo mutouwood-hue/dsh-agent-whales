@@ -98,7 +98,7 @@ const failedRun = (over) => Object.assign({
   ],
   annotations: [], summary: { total: 2, passed: 1, failed: 1, errored: 0, pending: 0, accepted: 0, reflowed: 0 }
 }, over || {});
-const summaryOf = (run) => Object.assign({ runId: run.runId, status: run.status }, run.summary);
+const summaryOf = (run) => Object.assign({ runId: run.runId, status: run.status, designVersion: run.designVersion }, run.summary);
 
 async function renderDetail(state) {
   const calls = [];
@@ -108,7 +108,7 @@ async function renderDetail(state) {
     calls.push({ target, method: (init && init.method) || "GET", body: init && init.body ? JSON.parse(init.body) : undefined });
     let data = {};
     if (target === "/projects/p1/requirements/r1") data = { requirement: state.view };
-    else if (target === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: state.runs.map(summaryOf) };
+    else if (target.split("?")[0] === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: state.runs.map(summaryOf) };
     else if (target.startsWith("/projects/p1/e2e/")) data = { run: state.runs.find((run) => target.endsWith(run.runId)) };
     const wrote = (init && init.method && init.method !== "GET") ? (state.write ? state.write(target, init) : ok({})) : ok(data);
     return Promise.resolve({ ok: wrote.code === 200 || !wrote.fail, status: wrote.fail ? 400 : 200, json: () => Promise.resolve(wrote) });
@@ -117,7 +117,7 @@ async function renderDetail(state) {
   const { plugin } = loadPlugin({ react: shim });
   installDocumentStub();
   const t = plugin.__test;
-  for (const url of ["/projects/p1/requirements/r1", "/projects/p1/requirements/r1/e2e"].concat(state.runs.slice(0, 3).map((run) => "/projects/p1/e2e/" + run.runId))) await t.wbCache.read(url).catch(() => {});
+  for (const url of ["/projects/p1/requirements/r1", "/projects/p1/requirements/r1/e2e", "/projects/p1/requirements/r1/e2e?verification=1"].concat(state.runs.slice(0, 3).map((run) => "/projects/p1/e2e/" + run.runId))) await t.wbCache.read(url).catch(() => {});
   const view = mount(t.WbReqDetail, { t: (key) => KEY(key), projectId: "p1", reqId: "r1", onBack: () => {} });
   await tick();
   calls.length = 0;
@@ -183,7 +183,7 @@ test("需求详情：点按钮真的发请求——标可接受 / 回流 / 确�
     assert.equal(button(s.view.tree, "req.run.start").props.disabled, false);
     button(s.view.tree, "req.run.start").props.onClick();
     await tick();
-    assert.deepEqual(s.calls.find((c) => c.method === "POST"), { target: "/projects/p1/requirements/r1/e2e", method: "POST", body: {} });
+    assert.deepEqual(s.calls.find((c) => c.method === "POST"), { target: "/projects/p1/requirements/r1/e2e", method: "POST", body: { expectedVersion: 1 } });
   } finally { s.restore(); }
 
   const open = failedRun({ status: "running", results: [{ caseId: "c1", title: "A", status: "pending", shots: [], note: "" }], summary: { total: 1, passed: 0, failed: 0, errored: 0, pending: 1, accepted: 0, reflowed: 0 } });
@@ -192,7 +192,7 @@ test("需求详情：点按钮真的发请求——标可接受 / 回流 / 确�
     const row = byClass(m.view.tree, "daw-wb-case")[0];
     button(row, "req.case.mark.failed").props.onClick();
     await tick();
-    assert.deepEqual(m.calls.find((c) => c.method === "PUT"), { target: "/projects/p1/e2e/run-ab12cd34/results/c1", method: "PUT", body: { status: "failed" } });
+    assert.deepEqual(m.calls.find((c) => c.method === "PUT"), { target: "/projects/p1/e2e/run-ab12cd34/results/c1", method: "PUT", body: { status: "failed", note: "" } });
     m.calls.length = 0;
     button(m.view.tree, "req.run.finish").props.onClick();
     await tick();
@@ -746,7 +746,7 @@ async function renderDetailWithMembers(view, members, onWrite) {
     calls.push({ target, method, body: init && init.body ? JSON.parse(init.body) : undefined });
     let data = {};
     if (target === "/projects/p1/requirements/r1") data = { requirement: view };
-    else if (target === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: [] };
+    else if (target.split("?")[0] === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: [] };
     else if (target === "/projects/p1") data = { project: { projectId: "p1", mainSessionId: "m", members: members, e2eConfig: {} } };
     else if (target === "/sessions") data = { sessions: [] };
     const body = method !== "GET" ? (onWrite ? onWrite(target, init) : ok({})) : ok(data);

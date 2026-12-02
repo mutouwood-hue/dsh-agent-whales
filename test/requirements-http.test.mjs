@@ -327,8 +327,9 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
     assert.equal((await workerTool.execute(read, worker)).reviewPending, true);
     assert.equal((await readFrozen()).prd.markdown, "# 范围\n排除家和公司");
 
+    const mapCheck = task.verificationItems.find((row) => row.sourceId === "proto:map").id;
     const reported = await workerTool.execute({ action: "handoff_report", taskId, expectedRevision: task.revision,
-      report: { status: "done", summary: "已实现热力图", artifacts: [{ kind: "file", ref: "src/Map.tsx" }] } }, worker);
+      report: { status: "done", summary: "已实现热力图", artifacts: [{ kind: "file", ref: "src/Map.tsx", checkIds: [mapCheck] }] } }, worker);
     assert.equal(reported.report.bySessionId, "session-b");
     const view = (await host.call("GET", path)).body.data.requirement;
     assert.equal(view.designHandoffs[0].report.artifacts[0].ref, "src/Map.tsx");
@@ -336,6 +337,10 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
     const next = (await write(path + "/confirm-design", { expectedRevision: updated.revision })).data.requirement;
     assert.equal(next.designVersion, 2);
     assert.equal(next.evidence.taskTotal, 0, "上一版的完工记录不计入新版本");
+    const evidence = async (version) => (await host.call("GET", path + "/e2e?version=" + version, undefined, token)).body.data.verification.find((row) => row.id === mapCheck);
+    assert.deepEqual((await evidence(1)).artifacts.map((item) => item.ref), ["src/Map.tsx"]);
+    assert.equal((await evidence(1)).status, "pending", "前端交付文件还需验收");
+    assert.deepEqual((await evidence(2)).artifacts, []);
     assert.equal((await workerTool.execute(read, worker)).currentVersion, 2);
     assert.equal(delivered.length, 1);
   } finally {
