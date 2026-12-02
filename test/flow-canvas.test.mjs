@@ -482,6 +482,28 @@ function mountFlowStage(initial) {
   return { props, view, flow: () => flow };
 }
 
+test("画布滚轮平移、跨平台修饰键横移与光标居中缩放", () => {
+  const { wbWheelViewport } = api();
+  const viewport = { x: -20, y: 60, zoom: 1 };
+  const bounds = { left: 120, top: 80, width: 900, height: 600 };
+  const wheel = (deltaX, deltaY, modifiers = {}, initial = viewport) => wbWheelViewport(initial, {
+    deltaX, deltaY, clientX: 420, clientY: 350, deltaMode: 0, ...modifiers
+  }, bounds);
+  assert.deepEqual(wheel(0, 60), { x: -20, y: 0, zoom: 1 });
+  assert.deepEqual(wheel(-12, 6), { x: -8, y: 54, zoom: 1 });
+  assert.deepEqual(wheel(0, 3, { shiftKey: true, deltaMode: 1 }), { x: -80, y: 60, zoom: 1 });
+  assert.deepEqual(wheel(60, 0, { shiftKey: true }), { x: -80, y: 60, zoom: 1 });
+
+  const zoomIn = wheel(0, -8, { ctrlKey: true });
+  assert.ok(zoomIn.zoom > 1 && zoomIn.zoom < 1.05, "捏合小幅输入会逐步缩放");
+  assert.ok(Math.abs((300 - zoomIn.x) / zoomIn.zoom - 320) < 1e-6);
+  assert.ok(Math.abs((270 - zoomIn.y) / zoomIn.zoom - 210) < 1e-6);
+  const zoomOut = wheel(0, 8, { metaKey: true }, zoomIn);
+  assert.ok(Math.abs(zoomOut.zoom - 1) < 1e-6);
+  assert.equal(wheel(0, -1000, { ctrlKey: true }, { ...viewport, zoom: 3.9 }).zoom, 4);
+  assert.equal(wheel(0, 1000, { metaKey: true }, { ...viewport, zoom: 0.11 }).zoom, 0.1);
+});
+
 test("画布拖动：放手后保留落点，过时快照和快速二次拖动都不会把节点拉回去", async () => {
   const board = { id: "board:a", kind: "artboard", w: 460, rf: { position: { x: 100, y: 100 } } };
   const writes = [];
