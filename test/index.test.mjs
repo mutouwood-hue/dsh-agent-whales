@@ -5030,6 +5030,31 @@ describe("办公室实时子 agent 名册", () => {
     assert.deepEqual(rows.find((row) => row.sessionId === "tree-child"), { sessionId: "tree-child", title: "代码审查", live: true, running: true, parentSessionId: "session-a" });
     assert.equal(rows.find((row) => row.sessionId === "unnamed-child").title, "核对服务端日志");
   });
+  test("画布名册只返回各子 Agent 自己的最新待办和本轮进度，收工后保留待办", async () => {
+    const tool = { type: "tool/result", data: {} };
+    const plan = (content, status) => ({ type: "todo/write", data: { todos: [{ content, status }] } });
+    const child = { id: "layout", status: "running", session: { header: { parentSessionId: "session-a" },
+      events: [{ type: "turn/start" }, plan("旧布局计划", "pending"), plan("核对布局", "in_progress"), tool, tool] } };
+    const reviewer = { id: "review", status: "idle", session: { header: { parentSessionId: "session-a" },
+      events: [{ type: "turn/start" }, plan("复核测试结果", "completed"), tool, { type: "turn/end" }] } };
+    const h = await officeHost([child, reviewer, {
+      id: "foreign", status: "running", session: { header: { parentSessionId: "other" },
+        events: [{ type: "turn/start" }, plan("另一项目的任务", "in_progress")] }
+    }]);
+    const projectId = await createProject(h);
+    const rows = (await h.call("GET", `/agent-whales/api/projects/${projectId}/agents`)).body.data.sessions;
+    assert.equal(rows.some((row) => row.sessionId === "foreign"), false);
+    assert.equal(rows.find((row) => row.sessionId === "session-a").progress, undefined);
+    assert.deepEqual(rows.find((row) => row.sessionId === "layout").progress, {
+      operations: 2, step: "核对布局", todos: [{ content: "核对布局", status: "in_progress" }]
+    });
+    assert.deepEqual(rows.find((row) => row.sessionId === "review").progress, {
+      operations: 0, todos: [{ content: "复核测试结果", status: "completed" }]
+    });
+    const office = (await h.call("GET", `/agent-whales/api/projects/${projectId}/office`)).body.data.sessions;
+    assert.ok(office.every((row) => row.progress === undefined));
+  });
+
   test("手动移出的子 agent、其后代和已归属其他项目的子 agent 不混入办公室", async () => {
     const children = [
       { id: "child", status: "running", session: { header: { parentSession: "session-a" } } },
