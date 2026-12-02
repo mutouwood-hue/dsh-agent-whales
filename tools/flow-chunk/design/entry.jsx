@@ -403,7 +403,7 @@ function retryDesign(projectId, setRevision) {
  * 组件节点和画板节点共用它，区别只在 spec（组件 vs 画板入口）。
  */
 function SandboxPreview(props) {
-	const { projectId, kind, id, title, packId, entry, width, scale, maxHeight, exampleIndex, onReport, onNavigate, sourceHash, token, mode, onChanged, snapshot, interactive, renderRevision } = props;
+	const { projectId, kind, id, title, packId, entry, width, scale, maxHeight, exampleIndex, onReport, onNavigate, sourceHash, token, mode, onChanged, onAnnotationPick, snapshot, interactive, renderRevision } = props;
 	const { exportRef, exportLabels = defaultExportLabels, delivery } = props;
 	const frameRef = useRef(null);
 	const hostRef = useRef(null);
@@ -415,6 +415,8 @@ function SandboxPreview(props) {
 	interactionRef.current = interaction;
 	const navigateRef = useRef(onNavigate);
 	navigateRef.current = onNavigate;
+	const annotationPickRef = useRef(onAnnotationPick);
+	annotationPickRef.current = onAnnotationPick;
 	const [pendingPick, setPendingPick] = useState(null);
 	const [commentText, setCommentText] = useState("");
 	const [commentNote, setCommentNote] = useState("");
@@ -501,7 +503,11 @@ function SandboxPreview(props) {
 			onNavigate: (target) => navigateRef.current?.(target),
 			// 点选（设计方案 §9.3）：沙箱只回 wsrc + 标签 + nth，行列由宿主用静态表换（前端不重复存一份表）
 			onPick: (pick) => {
-				if (!live || !pick) return;
+				if (!live || !pick || interactionRef.current === "view") return;
+				if (interactionRef.current === "annotate" && annotationPickRef.current) {
+					annotationPickRef.current(pick);
+					return;
+				}
 				// wsrc → 行列：拿实体的 jsxTable 换
 				loadEntity(projectId, kind, id, token).then((row) => {
 					if (!live || interactionRef.current === "view") return;
@@ -835,8 +841,14 @@ export function DesignArtboardNode(props) {
 }
 
 /** 聊天回合引用交付时保存的代码与依赖，实时画布继续使用当前版本。 */
+const COMMENT_BATCH_LIMIT = 20;
+
+function annotationLocation(annotation, t) {
+	return [annotation.boardTitle, annotation.tag, annotation.elementText, annotation.line ? t("canvas.annotation.line", { number: annotation.line }) : ""].filter(Boolean).join(" · ");
+}
+
 export function DesignChatPreview(props) {
-	const delivery = props.delivery;
+	const { delivery, t } = props;
 	const exportRef = useRef(null);
 	const viewport = useRef(null);
 	const dialog = useRef(null);
@@ -846,6 +858,12 @@ export function DesignChatPreview(props) {
 	const availableWidth = usePreviewWidth(viewport, props.fullscreen);
 	const [localRevision, setLocalRevision] = useState(0);
 	const [trail, setTrail] = useState([delivery.entryId]);
+	const [marking, setMarking] = useState(false);
+	const [draft, setDraft] = useState(null);
+	const [annotations, setAnnotations] = useState([]);
+	const [status, setStatus] = useState("");
+	const [sending, setSending] = useState(false);
+	const submission = useRef(null);
 	const board = delivery.boards.find((item) => item.id === trail[trail.length - 1]);
 	const snapshot = useMemo(() => board && ({
 		code: board.code,
@@ -866,6 +884,54 @@ export function DesignChatPreview(props) {
 		else if (box?.open) box.close();
 	}, [props.fullscreen, stage]);
 	if (!board) return null;
+	const pickMode = props.fullscreen && props.token && marking && annotations.length < COMMENT_BATCH_LIMIT;
+	const draftBody = draft?.body.trim() || "";
+	const readyCount = annotations.length + (draftBody ? 1 : 0);
+
+	function pickElement(pick) {
+		if (sending || draftBody) return;
+		const anchor = board.jsxTable?.find((item) => item.wsrc === pick.wsrc && item.tag === pick.tag);
+		setDraft({
+			key: nextNonce(), target: "board:" + board.id, boardTitle: board.title || board.id,
+			wsrc: anchor?.wsrc, line: anchor?.line, column: anchor?.column, tag: pick.clickedTag || pick.tag,
+			nth: pick.nth, count: pick.count, elementText: pick.text, body: ""
+		});
+		setStatus("");
+	}
+
+	function addAnnotation() {
+		if (!draftBody || sending || annotations.length >= COMMENT_BATCH_LIMIT) return;
+		setAnnotations((previous) => [...previous, { ...draft, body: draftBody }]);
+		setDraft(null);
+	}
+
+	async function submitFeedback() {
+		if (!props.token || sending || readyCount === 0 || readyCount > COMMENT_BATCH_LIMIT) return;
+		const notes = draftBody ? [...annotations, { ...draft, body: draftBody }] : annotations;
+		const comments = notes.map(({ key, boardTitle, ...comment }) => comment);
+		const content = JSON.stringify(comments);
+		if (submission.current?.content !== content) submission.current = { content, id: nextNonce() };
+		setSending(true);
+		setStatus(t("canvas.annotation.sending"));
+		try {
+			const response = await fetch(API + "/design/comments?projectId=" + encodeURIComponent(delivery.projectId), {
+				method: "POST",
+				headers: { "content-type": "application/json", "x-whales-token": props.token },
+				body: JSON.stringify({ batchId: submission.current.id, comments })
+			});
+			const payload = await response.json();
+			if (!response.ok || payload?.code !== 200) throw new Error(payload?.msg || String(response.status));
+			const saved = t("canvas.annotation.saved", { count: notes.length });
+			const deliveryStatus = payload.data?.delivered;
+			setStatus(saved + t("canvas.annotation.delivery." + (["sent", "partial", "failed"].includes(deliveryStatus) ? deliveryStatus : "unknown")));
+			setAnnotations([]);
+			setDraft(null);
+			submission.current = null;
+		} catch (error) {
+			setStatus(t("canvas.annotation.failed", { reason: String(error?.message || error) }));
+		} finally { setSending(false); }
+	}
+
 	const scale = Math.min(1, availableWidth / PAGE_WIDTH[board.width === "mobile" ? "mobile" : "desktop"]);
 	const content = React.createElement("div", { ref: viewport, style: { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden" } },
 		props.fullscreen ? null : React.createElement("div", { style: { justifySelf: "end", padding: "6px 10px" } },
@@ -877,6 +943,7 @@ export function DesignChatPreview(props) {
 		React.createElement(SandboxPreview, {
 			projectId: delivery.projectId, kind: "artboard", id: board.id, title: board.title,
 			packId: delivery.packId, width: board.width, scale, interactive: true, snapshot, delivery, exportRef, exportLabels: props.exportLabels, renderRevision: String(props.renderRevision || 0) + ":" + localRevision,
+			mode: pickMode ? "annotate" : "view", onAnnotationPick: pickElement,
 			onNavigate: (target) => {
 				if (target !== board.id && board.links.includes(target) && delivery.boards.some((item) => item.id === target)) setTrail((previous) => [...previous, target]);
 			}
@@ -887,16 +954,34 @@ export function DesignChatPreview(props) {
 		createPortal(content, stage),
 		React.createElement("dialog", {
 			ref: dialog, "aria-label": board.title || board.id,
-			onCancel: () => props.onCloseFullscreen?.(), onClose: () => { if (props.fullscreen) props.onCloseFullscreen?.(); },
+			onCancel: (event) => { event.preventDefault(); props.onCloseFullscreen?.(); },
+			onClose: () => { if (props.fullscreen && !dialog.current?.open) props.onCloseFullscreen?.(); },
 			onClick: (event) => { if (event.target === event.currentTarget) props.onCloseFullscreen?.(); },
 			style: { width: "calc(100vw - 32px)", maxWidth: "none", height: "calc(100dvh - 32px)", maxHeight: "none", padding: 0, border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, background: "var(--daw-surface, #fff)", color: "var(--daw-text, #172033)" }
 		}, React.createElement("div", { style: { height: "100%", display: "flex", flexDirection: "column" } },
-			React.createElement("header", { style: { ...chrome.head, cursor: "default", flexShrink: 0 } },
-				React.createElement("strong", { style: { flex: 1, minWidth: 0, whiteSpace: "normal" } }, board.title || board.id),
-				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: () => setLocalRevision((value) => value + 1) }, "重新渲染"),
+			React.createElement("header", { style: { ...chrome.head, cursor: "default", flexShrink: 0, flexWrap: "wrap" } },
+				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => props.onCloseFullscreen?.() }, props.closeLabel || "关闭"),
+				React.createElement("strong", { style: { flex: "1 1 120px", minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" } }, board.title || board.id),
+				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => setLocalRevision((value) => value + 1) }, "重新渲染"),
 				React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels }),
-				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: () => props.onCloseFullscreen?.() }, props.closeLabel || "关闭")),
-			React.createElement("div", { ref: fullStage, className: "nowheel", style: { flex: 1, minHeight: 0, overflow: "auto", background: "#f5f6f8" } })
+				props.token ? React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "tool", "aria-pressed": marking, onClick: () => setMarking(!marking) }, t(marking ? "canvas.annotation.stop" : "canvas.annotation.start")) : null),
+			React.createElement("div", { ref: fullStage, className: "nowheel", style: { flex: 1, minHeight: 0, overflow: "auto", background: "#f5f6f8" } }),
+			(marking || draft || annotations.length > 0 || status) ? React.createElement("section", { className: "daw-chat-annotations", "aria-label": t("canvas.annotation.title") },
+				annotations.length > 0 ? React.createElement("ol", null, annotations.map((annotation, index) => React.createElement("li", { key: annotation.key },
+					React.createElement("div", null, React.createElement("strong", null, annotationLocation(annotation, t)), React.createElement("p", null, annotation.body)),
+					React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "quiet", "aria-label": t("canvas.annotation.removeNumber", { number: index + 1 }), disabled: sending, onClick: () => setAnnotations((previous) => previous.filter((item) => item.key !== annotation.key)) }, t("canvas.annotation.remove"))))) : null,
+				draft ? React.createElement("div", null,
+					React.createElement("strong", null, annotationLocation(draft, t)),
+					React.createElement("textarea", { key: draft.key, autoFocus: true, "aria-label": t("canvas.annotation.body"), placeholder: t("canvas.annotation.placeholder"), value: draft.body, maxLength: 1000, disabled: sending,
+						onChange: (event) => setDraft({ ...draft, body: event.target.value }) }),
+					React.createElement("div", { className: "daw-chat-annotation-actions" },
+						React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: !draftBody || sending, onClick: addAnnotation }, t("canvas.annotation.add")),
+						React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "quiet", disabled: sending, onClick: () => setDraft(null) }, t("canvas.annotation.cancel")))) :
+					marking && !status ? React.createElement("p", null, pickMode ? t("canvas.annotation.pick") : t("canvas.annotation.limit", { count: COMMENT_BATCH_LIMIT })) : null,
+				React.createElement("div", { className: "daw-chat-annotation-actions" },
+					readyCount > 0 ? React.createElement("button", { type: "button", className: "daw-wb-btn", disabled: sending || !props.token, onClick: submitFeedback }, t("canvas.annotation.submit", { count: readyCount })) : null,
+					React.createElement("span", { role: "status" }, status))
+			) : null
 		))
 	);
 }

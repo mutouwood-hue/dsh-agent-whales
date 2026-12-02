@@ -97,6 +97,7 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     if (path === "/projects/p1") return ok({ project: { projectId: "p1", mainSessionId: "main", members: [{ sessionId: "main" }], links: [] } });
     if (path === "/sessions") return ok({ sessions: [{ sessionId: "main", live: true }] });
     if (path === "/projects/p1/agents") return ok({ sessions: roster });
+    if (path === "/activity") return { active: { main: { tool: "pwsh" }, child: { tool: "read" } } };
     if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1, { child: { read: 1 }, main: { read: 1 } })], artifacts: [
       { sessionId: "child", id: "prd:draft", action: "read", version: 2 },
       { sessionId: "child", id: "prd:draft", action: "basis", version: 2 },
@@ -119,7 +120,10 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     };
     const view = await flowMount(mount, api, { projectId: "p1", sessionState, onOpenSession: (...args) => opened.push(args) }, loaded);
     assert.ok(!view.flow().nodes.some((node) => node.id === "child"));
-    roster = [...roster, { sessionId: "child", title: "子代理", parentSessionId: "main", running: true, live: true }, { sessionId: "grand", title: "孙代理", parentSessionId: "child", running: true, live: true }];
+    roster = [...roster, { sessionId: "child", title: "子代理", parentSessionId: "main", running: true, live: true,
+      progress: { operations: 3, todos: [{ status: "pending", content: "等客户端投影补齐" }] } },
+    { sessionId: "grand", title: "孙代理", parentSessionId: "child", running: true, live: true,
+      progress: { operations: 9, todos: [{ status: "completed", content: "核对场景" }, { status: "pending", content: "整理结果" }] } }];
     for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();
     await view.settle(10);
     const child = view.flow().nodes.find((node) => node.id === "child");
@@ -130,11 +134,28 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
       if (className === "daw-wb-node-name" || className === "daw-wb-node-sub") labels[className] = element.props.children;
     });
     assert.deepEqual(labels, { "daw-wb-node-name": "检查批量审批", "daw-wb-node-sub": "核对审批代码" });
+    const stepCard = (sid) => view.flow().nodes.find((node) => node.id === "agent-progress:" + sid);
+    const childPlan = stepCard("child");
+    const grandPlan = stepCard("grand");
+    assert.equal(childPlan.parentId, child.id);
+    assert.equal(childPlan.position.x, child.data.w + 22);
+    assert.equal(childPlan.draggable, false);
+    assert.equal(stepCard("main"), undefined);
+    const { progress } = childPlan.data.el.props;
+    assert.deepEqual(progress.steps.map((step) => step.content), ["检查批量审批"]);
+    assert.match(progress.liveLabel, /已返回 3 项工具结果/);
+    assert.deepEqual(grandPlan.data.el.props.progress.steps.map((step) => step.content), ["核对场景", "整理结果"]);
+    assert.match(grandPlan.data.el.props.progress.liveLabel, /已返回 9 项工具结果/);
+    view.flow().onNodeClick({}, childPlan);
+    await view.settle();
+    assert.ok(view.flow().nodes.find((node) => node.id === "child").selected);
     assert.ok(view.flow().nodes.some((node) => node.id === "grand"));
     child.data.el.props.onDoubleClick();
     assert.deepEqual(opened, [["child", "main"]]);
     assert.equal(child.data.canConnect, false);
     assert.equal(view.flow().edges.filter((edge) => edge.data?.kind === "subagent" && edge.selectable === false).length, 2);
+    view.flow().onPaneClick();
+    await view.settle();
     assert.ok(!view.flow().edges.some((edge) => edge.data?.kind === "artifact"));
     view.flow().onNodeClick({}, child);
     await view.settle();

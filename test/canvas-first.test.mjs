@@ -435,9 +435,9 @@ test("主对话独自执行时，画布和历史流程图同步展示工具进�
   const provenance = { sessionId, by: "agent" };
   const elements = [
     { id: groupId, kind: "group", data: { flowId, title: "历史沟通流程图" }, provenance },
-    { id: groupId + ":a", kind: "flow", data: { flowId, key: "a", text: "之前", shape: "start" }, provenance },
+    { id: groupId + ":a", kind: "flow", x: 8, y: 44, data: { flowId, key: "a", text: "之前", shape: "start" }, provenance },
     { id: groupId + ":b", kind: "flow", data: { flowId, key: "b", text: "最新要求", shape: "step" }, provenance },
-    { id: groupId + ":edge", kind: "edge", data: { flowId, source: groupId + ":a", target: groupId + ":b" }, provenance }
+    { id: groupId + ":edge", kind: "edge", data: { flowId, source: groupId + ":a", target: groupId + ":b", label: "随后" }, provenance }
   ];
   let running = true;
   let operations = 2;
@@ -458,6 +458,10 @@ test("主对话独自执行时，画布和历史流程图同步展示工具进�
       assert.equal(composer().data.el.props["data-running"], "true");
       assert.match(texts(view.tree), /最新要求/);
       assert.equal(history().data.liveLabel, "在跑命令 · 已返回 2 项工具结果");
+      assert.equal(history().data.milestoneLabel, "2 个里程碑");
+      assert.deepEqual(history().data.phases.map(({ label }) => label), ["目标", "当前进展"]);
+      assert.ok(!view.flow().edges.some((edge) => edge.id === groupId + ":edge"));
+      assert.equal(view.flow().nodes.find((node) => node.id === groupId + ":a").position.x, 42);
       assert.ok(!view.flow().nodes.some((node) => node.id === "__guide" || node.data.kind === "agent"));
       operations = 3;
       await api.wbCache.read("/sessions/" + sessionId + "/messages?limit=8");
