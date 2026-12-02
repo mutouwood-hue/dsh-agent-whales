@@ -103,13 +103,23 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
   globalThis.setInterval = (fn, ms) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; };
   globalThis.clearInterval = (id) => timers.delete(id);
   try {
-    const view = await flowMount(mount, api, { projectId: "p1", onOpenSession: (...args) => opened.push(args) }, loaded);
+    const sessionState = {
+      byId: { child: { title: "核对审批代码" } },
+      projectionsBySession: { child: { values: { todos: [{ status: "in_progress", content: "检查批量审批" }] } } }
+    };
+    const view = await flowMount(mount, api, { projectId: "p1", sessionState, onOpenSession: (...args) => opened.push(args) }, loaded);
     assert.ok(!view.flow().nodes.some((node) => node.id === "child"));
     roster = [...roster, { sessionId: "child", title: "子代理", parentSessionId: "main", running: true, live: true }, { sessionId: "grand", title: "孙代理", parentSessionId: "child", running: true, live: true }];
     for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();
     await view.settle(10);
     const child = view.flow().nodes.find((node) => node.id === "child");
     assert.ok(child);
+    const labels = {};
+    walk(child.data.el, (element) => {
+      const className = element.props?.className;
+      if (className === "daw-wb-node-name" || className === "daw-wb-node-sub") labels[className] = element.props.children;
+    });
+    assert.deepEqual(labels, { "daw-wb-node-name": "检查批量审批", "daw-wb-node-sub": "核对审批代码" });
     assert.ok(view.flow().nodes.some((node) => node.id === "grand"));
     child.data.el.props.onDoubleClick();
     assert.deepEqual(opened, [["child", "main"]]);

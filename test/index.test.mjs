@@ -4970,13 +4970,19 @@ describe("办公室实时子 agent 名册", () => {
     assert.equal(method.status, 405);
   });
   test("新版宿主目录缺子会话时，用官方子代理树补父子关系、名字和运行态", async () => {
-    const h = await officeHost([], {
+    const h = await officeHost([
+      { id: "unnamed-child", status: "running", session: { title: "unnamed-child", header: { parentSessionId: "session-a" } } }
+    ], {
       rootOf: (agent) => agent,
-      listDescendants: async (id) => id === "session-a" ? [{ sessionId: "tree-child", parentSessionId: "session-a", description: "代码审查", status: "running" }] : []
+      listDescendants: async (id) => id === "session-a" ? [
+        { sessionId: "tree-child", parentSessionId: "session-a", description: "代码审查", status: "running" },
+        { sessionId: "unnamed-child", parentSessionId: "session-a", description: "核对服务端日志", status: "running" }
+      ] : []
     });
     const projectId = await createProject(h);
     const rows = (await h.call("GET", `/agent-whales/api/projects/${projectId}/office`)).body.data.sessions;
     assert.deepEqual(rows.find((row) => row.sessionId === "tree-child"), { sessionId: "tree-child", title: "代码审查", live: true, running: true, parentSessionId: "session-a" });
+    assert.equal(rows.find((row) => row.sessionId === "unnamed-child").title, "核对服务端日志");
   });
   test("手动移出的子 agent、其后代和已归属其他项目的子 agent 不混入办公室", async () => {
     const children = [

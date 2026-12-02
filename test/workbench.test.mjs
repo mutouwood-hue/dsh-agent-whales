@@ -257,7 +257,8 @@ test("画布节点：主对话=Composer、其余成员=Agent、落点去重成�
   assert.equal(ui.online, true);
   const host = agents.filter((node) => node.sessionId === "s-host")[0];
   assert.equal(host.online, false, "没在跑的成员显示空闲");
-  assert.equal(host.sub, "体检宿主", "Agent 节点副标题 = 它负责的在跑任务");
+  assert.equal(host.title, "体检宿主", "正在执行的任务成为卡片标题");
+  assert.equal(host.sub, "宿主半边", "会话名称留在副标题");
   assert.equal(wbCanvasNodes(null, [], []).filter((node) => node.kind === "composer").length, 1, "没有项目也要有 Composer 占位");
 });
 

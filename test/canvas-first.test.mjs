@@ -482,6 +482,49 @@ test("Agent 卡标题：新会话还没标题时用登记时的角色名兜底�
   assert.equal(filled.find((n) => n.id === "s-new").title, "后端");
 });
 
+test("Agent 卡标题：当前步骤优先，复用团队与侧栏名称，无名称时显示中文编号", () => {
+  const { wbCanvasNodes } = api();
+  const anonymousId = "eadabf25-17e9-4156-9a0d-c306ac0a7c21";
+  const project = {
+    mainSessionId: "main",
+    members: [
+      { sessionId: "main" },
+      { sessionId: "worker", title: "旧角色" },
+      { sessionId: "stopped", title: "已登记角色" },
+      { sessionId: "helper", title: "另一个角色" },
+      { sessionId: anonymousId, title: anonymousId }
+    ]
+  };
+  const tasks = [
+    { ownerSessionId: "worker", status: "pending", subject: "稍后处理", worktree: "later" },
+    { ownerSessionId: "worker", status: "in_progress", subject: "检查审批状态", worktree: "current" }
+  ];
+  const sessionState = {
+    byId: { stopped: { title: "对照服务日志" }, helper: { title: "侧栏显示名" } },
+    projectionsBySession: {
+      main: { values: { agentTeam: {
+        members: [{ id: "worker", name: "审批复核" }, { id: "helper", name: "接口复核" }],
+        tasks: [{ ownerName: "接口复核", status: "in_progress", subject: "检查接口回包" }]
+      } } },
+      worker: { values: { todos: [{ status: "in_progress", content: "核对驳回分支" }] } },
+      stopped: { values: { todos: [{ status: "in_progress", content: "未做完的旧步骤" }] } }
+    }
+  };
+  const roster = [{ sessionId: "worker", running: false }, { sessionId: "stopped", running: true }];
+  const statusMap = new Map([["worker", { running: true }], ["stopped", { running: false }]]);
+  const nodes = wbCanvasNodes(project, tasks, roster, roster, { sessionState, statusMap });
+  const byId = Object.fromEntries(nodes.map((node) => [node.id, node]));
+  assert.equal(byId.worker.title, "核对驳回分支");
+  assert.equal(byId.worker.sub, "审批复核");
+  assert.equal(byId.worker.task.subject, "检查审批状态");
+  assert.equal(byId.worker.worktree, "current");
+  assert.equal(byId.stopped.title, "对照服务日志");
+  assert.equal(byId.helper.title, "检查接口回包");
+  assert.equal(byId.helper.sub, "接口复核");
+  assert.equal(byId[anonymousId].title, "智能体 4");
+  assert.equal(byId[anonymousId].sessionId, anonymousId);
+});
+
 test("画布：有收编候选时调 POST /projects/:id/adopt（列表不变不重复请求）", async () => {
   const { shim, mount } = createMount({ effects: true });
   const loaded = loadPlugin({ react: shim });
