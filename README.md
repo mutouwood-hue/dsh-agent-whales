@@ -1256,7 +1256,9 @@ dsh plugin --profile web add github:mutouwood-hue/dsh-agent-whales
 
 ## 版本与兼容性
 
-当前插件版本：**0.26.0**（M6 项目工作台：节点画画布 + 任务表 report 四态 + 简报按需读取 + worker preset + **ultra 模式：强制加载 deep-effort 执行契约**）。
+当前插件版本：**0.26.1**。
+
+**0.26.1（2026-12-02）**：鲸鱼娘的主帧或表情加载失败时自动补拉。切换皮肤或页面回到前台时，也会补拉失效的帧。
 
 **0.26.0（2026-11-28）**：办公室人数超过 6 位时自动扩建连续区域，共用可拖动平移、缩放和查看全局的场景；支持定位任意 Agent，并提示区域与成员的待处理事项。屏幕外和后台区域停止动作动画，角色及家具保持比例。当前项目的运行子 Agent 继续自动加入名册，无需登记。同步发布 Cursor Design 0.2.0：对话与多画板预览共用分阶段超时和重试，继承离屏渲染完成回报修复；支持全屏预览、重新渲染，以及画布外框拖拽缩放和尺寸保存。Cursor 安装包和独立 MCP 服务包见 [GitHub Release](https://github.com/mutouwood-hue/dsh-agent-whales/releases/tag/v0.26.0)，配置见 [Cursor 说明](https://github.com/mutouwood-hue/dsh-agent-whales/blob/cursor/cursor-design/README.md)。
 

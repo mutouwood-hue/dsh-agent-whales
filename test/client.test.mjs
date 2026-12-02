@@ -1620,7 +1620,7 @@ test("素材加载：重复 ensureSkin 不重复请求；切皮肤只补拉新�
 });
 
 test("素材加载：单帧 404 只丢这一帧，frameOf 退回 base，不影响其它帧", async () => {
-  const loaded = loadPluginWithArt({ failKeys: ["q-blink"] });
+  const loaded = loadPluginWithArtRetry({ failKeys: ["q-blink"] });
   await loadArt(loaded, ["q"]);
   const { ART, frameOf, artStatus } = loaded.plugin.__test;
 
@@ -1632,7 +1632,7 @@ test("素材加载：单帧 404 只丢这一帧，frameOf 退回 base，不影�
 });
 
 test("素材加载：base 帧 404 → 该皮肤没有主帧、逐只退矢量（不误伤全局）；manifest 重试耗尽 → 整层退矢量", async () => {
-  const baseGone = loadPluginWithArt({ failKeys: ["q-smile"] });
+  const baseGone = loadPluginWithArtRetry({ failKeys: ["q-smile"] });
   await loadArt(baseGone, ["q"]);
   const baseApi = baseGone.plugin.__test;
   assert.equal(baseApi.ART()["q-smile"], undefined, "404 的 base 帧不得进 ART");
@@ -1657,6 +1657,54 @@ test("素材加载：base 帧 404 → 该皮肤没有主帧、逐只退矢量（
     0,
     "manifest 都拉不到时不得再试探单帧"
   );
+});
+
+test("素材加载：清单可用、主帧暂时失败时自动重取，保留已成功的帧", async () => {
+  const loaded = loadPluginWithArt({ failKeys: ["q-smile"] });
+  const { artLoader, frameOf, WhaleLayer } = loaded.plugin.__test;
+  const props = {
+    useSessions: (selector) => selector(listState()),
+    useSessionStatus: (selector) => selector(statusMap({ [LEAD]: true })),
+    leadIdOf: (id) => id,
+    t: (key) => key
+  };
+  artLoader.setRetryWait(() => {
+    assert.equal(frameOf("q", true, "base"), undefined);
+    assert.ok(findByClass(render(WhaleLayer(props)), "daw-art").length > 0);
+    loaded.win.fetch.control.failKeys.delete("q-smile");
+    return Promise.resolve();
+  });
+  await loadArt(loaded, ["q"]);
+
+  const count = (key) => loaded.win.fetch.log.filter((url) => url === ART_ROUTE + key + ".webp").length;
+  assert.equal(count("q-smile"), 2);
+  assert.equal(count("q-blink"), 1);
+  assert.equal(manifestCalls(loaded), 1);
+  const tree = render(WhaleLayer(props));
+  assert.ok(findByClass(tree, "daw-sprite").length > 0);
+  assert.equal(findByClass(tree, "daw-art").length, 0);
+});
+
+test("素材加载：渲染时失效也会补拉，过期的图片错误不会摘掉已恢复的主帧", async () => {
+  const loaded = loadPluginWithArtRetry();
+  await loadArt(loaded, ["q"]);
+  const { artLoader, WhaleLayer, ART } = loaded.plugin.__test;
+  const tree = render(WhaleLayer({
+    useSessions: (selector) => selector(listState()),
+    useSessionStatus: (selector) => selector(statusMap({ [LEAD]: true })),
+    leadIdOf: (id) => id,
+    t: (key) => key
+  }));
+  const sprite = findByClass(tree, "daw-sprite").find((node) => node.props.src.endsWith("/q-smile.webp"));
+  assert.ok(sprite);
+  const before = ART()["q-smile"];
+  sprite.props.onError();
+  await artLoader.whenIdle();
+  const recovered = ART()["q-smile"];
+  assert.ok(recovered);
+  assert.notEqual(recovered, before);
+  sprite.props.onError();
+  assert.equal(ART()["q-smile"], recovered);
 });
 
 test("素材加载：manifest 第一次 404、第二次 200 → 自动重试成功并渲染位图", async () => {
