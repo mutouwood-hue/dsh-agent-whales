@@ -247,7 +247,7 @@ test("阶段：所有阶段值都在 REQ_STAGES 里，输入缺省 / 坏数据�
 
 test("requirementView：带推导阶段、中文标签、计数与证据", () => {
   const record = req({ designVersion: 1, designConfirmedAt: T1 });
-  const view = requirementView(record, { prototypes: [proto("p", T0)], flows: [proto("f", T0)], tasks: [doneTask("a"), task("b")], runs: [] });
+  const view = requirementView(record, { prototypes: [proto("p", T0)], flows: [proto("f", T0)], tasks: [{ ...doneTask("a"), designVersion: 1 }, task("b", { designVersion: 1 })], runs: [] });
   assert.equal(view.stage, "develop");
   assert.equal(view.stageLabel, "开发");
   assert.equal(view.tone, "info");
@@ -317,7 +317,7 @@ test("buildRequirementViews：运行只归属自己的需求；非数组输入�
   const views = buildRequirementViews({
     projectId: "p1",
     requirements: [record],
-    tasks: [task("t", { requirementId: "r1", report: { status: "done" } })],
+    tasks: [task("t", { requirementId: "r1", designVersion: 1, report: { status: "done" } })],
     elements: [{ id: "p", kind: "prototype", requirementId: "r1", updatedAt: T0 }],
     runs: [run({ requirementId: "r1" }), run({ runId: "x", requirementId: "别人的", status: "failed", results: [{ status: "failed" }] })]
   });

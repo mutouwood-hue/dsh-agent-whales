@@ -28,6 +28,7 @@
     "lib/proactive.js",
     "lib/requirements.js",
     "lib/e2e.js",
+    "lib/verification.js",
     "lib/view-host.js",
     "lib/view/*.js",
     "lib/view/LICENSE-deep-view",
