@@ -424,6 +424,63 @@ test("画布 Composer：拿不到 SessionProvider（旧宿主 / 测试垫片）�
   });
 });
 
+test("主对话独自执行时，画布和历史流程图同步展示工具进展，零任务仍能从工具栏创建", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const sessionId = "session-main";
+  const flowId = "history-solo";
+  const groupId = "flow:" + flowId;
+  const provenance = { sessionId, by: "agent" };
+  const elements = [
+    { id: groupId, kind: "group", data: { flowId, title: "历史沟通流程图" }, provenance },
+    { id: groupId + ":a", kind: "flow", data: { flowId, key: "a", text: "之前", shape: "start" }, provenance },
+    { id: groupId + ":b", kind: "flow", data: { flowId, key: "b", text: "最新要求", shape: "step" }, provenance },
+    { id: groupId + ":edge", kind: "edge", data: { flowId, source: groupId + ":a", target: groupId + ":b" }, provenance }
+  ];
+  let running = true;
+  let operations = 2;
+  await withFetch((path) => {
+    if (path === "/activity") return { active: { [sessionId]: { tool: "pwsh" } } };
+    if (path === "/canvas?projectId=p1") return ok({ rev: 1, nodes: {}, elements });
+    if (path === "/sessions/" + sessionId + "/messages?limit=8") return ok({
+      rows: [{ role: "user", text: "最新要求" }], progress: { operations }
+    });
+    return canvasFetch(path);
+  }, async () => {
+    try {
+      const view = await flowMount(mount, api, {
+        projectId: "p1", useSessionStatus: (select) => select(new Map([[sessionId, { running }]]))
+      }, loaded);
+      const composer = () => view.flow().nodes.find((node) => node.id === sessionId);
+      const history = () => view.flow().nodes.find((node) => node.id === groupId);
+      assert.equal(composer().data.el.props["data-running"], "true");
+      assert.match(texts(view.tree), /最新要求/);
+      assert.equal(history().data.liveLabel, "在跑命令 · 已返回 2 项工具结果");
+      assert.ok(!view.flow().nodes.some((node) => node.id === "__guide" || node.data.kind === "agent"));
+      operations = 3;
+      await api.wbCache.read("/sessions/" + sessionId + "/messages?limit=8");
+      await view.settle();
+      assert.equal(history().data.liveLabel, "在跑命令 · 已返回 3 项工具结果");
+      running = false;
+      view.rerender();
+      assert.equal(composer().data.el.props["data-running"], undefined);
+      assert.equal(history().data.liveLabel, "");
+      const create = byTag(view.tree, "button").find((button) => texts(button).includes("新建任务"));
+      assert.ok(create);
+      create.props.onClick();
+      view.rerender();
+      const dialogs = [];
+      collect(view.tree, dialogs, (node) => node.props.role === "dialog");
+      assert.ok(dialogs.some((dialog) => dialog.props["aria-label"].includes("新建任务")));
+    } finally {
+      mount(() => null, {});
+      api.wbCache.reset();
+    }
+  });
+});
+
 test("项目列表：主按钮是「从画布开始」，关联已有对话降为次按钮", async () => {
   const { shim, mount } = createMount();
   const loaded = loadPlugin({ react: shim });
@@ -442,12 +499,11 @@ test("项目列表：主按钮是「从画布开始」，关联已有对话降�
   });
 });
 
-test("布局：Composer 卡加高后，空态引导仍在它正下方不重叠", () => {
+test("布局：Composer 保留固定的默认画布坐标和尺寸", () => {
   const { wbCanvasNodes } = api();
   const nodes = wbCanvasNodes({ projectId: "p1", mainSessionId: "m", members: [{ sessionId: "m", role: "main" }] }, [], []);
   const composer = nodes.find((n) => n.kind === "composer");
   assert.deepEqual({ x: composer.x, y: composer.y, w: composer.w, h: composer.h }, { x: 430, y: 220, w: 320, h: 330 });
-  assert.ok(composer.y + composer.h <= 576, "空态引导 top 576 必须在 Composer 下沿之下");
 });
 
 // ── v2.2 波次 2：子会话自动入项目 / 组建方案（浏览器侧）──────────────────────

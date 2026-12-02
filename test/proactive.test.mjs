@@ -225,6 +225,36 @@ test("reopening the running Claude conversation recovers the project and history
 	} finally { await app.dispose(); }
 });
 
+test("an existing canvas records a resumed solo request before any public reply and exposes only structured progress", async () => {
+	let running = false;
+	const app = await boot({ extraServices: { agents: { get: () => ({ status: running ? "running" : "idle" }) } } });
+	try {
+		await app.act("open");
+		const previous = await app.settled();
+		assert.ok(previous.projectId);
+		const calls = app.calls.length;
+		running = true;
+		app.events.push(user(5, "提审后部署，在验收环境复核本次审批修改。"),
+			{ seq: 6, type: "turn/start", data: {} },
+			{ seq: 7, type: "todo/write", data: { todos: [
+				{ status: "completed", content: "准备变更" }, { status: "in_progress", content: "复核审批状态" }
+			] } },
+			{ seq: 8, type: "tool/call", data: { name: "pwsh", arguments: "private command" } },
+			{ seq: 9, type: "tool/result", data: { message: { content: [{ type: "text", text: "private output" }] } } });
+		await app.act("open");
+		const current = await app.settled();
+		assert.equal(current.projectId, previous.projectId);
+		assert.deepEqual(current.artifacts.map((artifact) => artifact.kind), ["history"]);
+		assert.ok(current.artifacts[0].refs.includes("m5"));
+		const graph = await app.request("/canvas?projectId=" + current.projectId);
+		assert.match(graph.data.elements.find((row) => row.data.key === "m5").data.text, /复核本次审批修改/);
+		assert.equal(app.calls.length, calls);
+		const { data } = await app.request("/sessions/session-a/messages?limit=8");
+		assert.deepEqual(data.progress, { operations: 1, step: "复核审批状态" });
+		assert.doesNotMatch(JSON.stringify(data), /private command|private output/);
+	} finally { await app.dispose(); }
+});
+
 test("waiting for an active team activates a canvas even without a matching draft or catalog intent", async () => {
 	const children = [
 		{ sessionId: "worker-a", parentSessionId: "session-a", status: "running" },

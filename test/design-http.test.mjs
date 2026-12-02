@@ -320,30 +320,29 @@ test("普通对话首次发布 PRD 时就地建立项目", () => withApp(async (
 	assert.equal(first.requirement.composerSessionId, agent.id);
 }));
 
-test("文件变更流：SSE 连接先发 ready，并在文件变化时发定向通知", () => withApp(async ({ app, projectId, dir }) => {
-	const headers = {};
+test("文件变更流：SSE 连接先发 ready，画布写入后收到更新通知", () => withApp(async ({ app, token, projectId }) => {
+	const response = await fetch(app.base + "/store-stream?projectId=" + encodeURIComponent(projectId), { signal: AbortSignal.timeout(3000) });
+	assert.equal(response.status, 200);
+	assert.match(response.headers.get("content-type"), /text\/event-stream/);
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
 	let text = "";
-	const cleanup = [];
-	const res = {
-		statusCode: 0,
-		setHeader(name, value) { headers[name] = value; },
-		flushHeaders() {},
-		write(chunk) { text += chunk; },
-		end() {},
-		on(event, listener) { if (event === "close") cleanup.push(listener); }
-	};
-	const req = { url: "/agent-whales/api/store-stream?projectId=" + encodeURIComponent(projectId), headers: {}, on() {} };
-	await app.handler(req, res);
-	assert.equal(res.statusCode, 200);
-	assert.match(headers["content-type"], /text\/event-stream/);
-	assert.match(text, /event: ready/);
-	writeFileSync(join(dir, "canvas.json"), "{}");
-	// macOS 的文件通知可能晚于 250ms；等待真实事件，仍用有界期限检查是否送达。
-	const deadline = Date.now() + 2000;
-	while (!text.includes("event: store-changed") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
-	assert.match(text, /event: store-changed/);
-	assert.match(text, /canvas\.json/);
-	cleanup.forEach((listener) => listener());
+	async function readThrough(marker) {
+		while (!text.includes(marker)) {
+			const chunk = await reader.read();
+			assert.equal(chunk.done, false);
+			text += decoder.decode(chunk.value, { stream: true });
+		}
+	}
+	try {
+		await readThrough("event: ready");
+		const saved = await app.call("POST", "/canvas/elements", {
+			projectId, expectedRevision: 0, upsert: [{ id: "note:ready", kind: "note", data: { title: "进展", markdown: "正在处理" } }]
+		}, token);
+		assert.equal(saved.body.code, 200);
+		await readThrough("canvas.json");
+		assert.match(text, /event: store-changed/);
+	} finally { await reader.cancel(); }
 }));
 
 test("POST /design/source：人保存源码要 token；by=user 会把元素标成 userEdited（之后 agent 写入被锁）", () => withApp(async ({ app, token, projectId }) => {
