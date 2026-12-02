@@ -424,6 +424,63 @@ test("画布 Composer：拿不到 SessionProvider（旧宿主 / 测试垫片）�
   });
 });
 
+test("主对话独自执行时，画布和历史流程图同步展示工具进展，零任务仍能从工具栏创建", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const sessionId = "session-main";
+  const flowId = "history-solo";
+  const groupId = "flow:" + flowId;
+  const provenance = { sessionId, by: "agent" };
+  const elements = [
+    { id: groupId, kind: "group", data: { flowId, title: "历史沟通流程图" }, provenance },
+    { id: groupId + ":a", kind: "flow", data: { flowId, key: "a", text: "之前", shape: "start" }, provenance },
+    { id: groupId + ":b", kind: "flow", data: { flowId, key: "b", text: "最新要求", shape: "step" }, provenance },
+    { id: groupId + ":edge", kind: "edge", data: { flowId, source: groupId + ":a", target: groupId + ":b" }, provenance }
+  ];
+  let running = true;
+  let operations = 2;
+  await withFetch((path) => {
+    if (path === "/activity") return { active: { [sessionId]: { tool: "pwsh" } } };
+    if (path === "/canvas?projectId=p1") return ok({ rev: 1, nodes: {}, elements });
+    if (path === "/sessions/" + sessionId + "/messages?limit=8") return ok({
+      rows: [{ role: "user", text: "最新要求" }], progress: { operations }
+    });
+    return canvasFetch(path);
+  }, async () => {
+    try {
+      const view = await flowMount(mount, api, {
+        projectId: "p1", useSessionStatus: (select) => select(new Map([[sessionId, { running }]]))
+      }, loaded);
+      const composer = () => view.flow().nodes.find((node) => node.id === sessionId);
+      const history = () => view.flow().nodes.find((node) => node.id === groupId);
+      assert.equal(composer().data.el.props["data-running"], "true");
+      assert.match(texts(view.tree), /最新要求/);
+      assert.equal(history().data.liveLabel, "在跑命令 · 已返回 2 项工具结果");
+      assert.ok(!view.flow().nodes.some((node) => node.id === "__guide" || node.data.kind === "agent"));
+      operations = 3;
+      await api.wbCache.read("/sessions/" + sessionId + "/messages?limit=8");
+      await view.settle();
+      assert.equal(history().data.liveLabel, "在跑命令 · 已返回 3 项工具结果");
+      running = false;
+      view.rerender();
+      assert.equal(composer().data.el.props["data-running"], undefined);
+      assert.equal(history().data.liveLabel, "");
+      const create = byTag(view.tree, "button").find((button) => texts(button).includes("新建任务"));
+      assert.ok(create);
+      create.props.onClick();
+      view.rerender();
+      const dialogs = [];
+      collect(view.tree, dialogs, (node) => node.props.role === "dialog");
+      assert.ok(dialogs.some((dialog) => dialog.props["aria-label"].includes("新建任务")));
+    } finally {
+      mount(() => null, {});
+      api.wbCache.reset();
+    }
+  });
+});
+
 test("项目列表：主按钮是「从画布开始」，关联已有对话降为次按钮", async () => {
   const { shim, mount } = createMount();
   const loaded = loadPlugin({ react: shim });
@@ -442,12 +499,11 @@ test("项目列表：主按钮是「从画布开始」，关联已有对话降�
   });
 });
 
-test("布局：Composer 卡加高后，空态引导仍在它正下方不重叠", () => {
+test("布局：Composer 保留固定的默认画布坐标和尺寸", () => {
   const { wbCanvasNodes } = api();
   const nodes = wbCanvasNodes({ projectId: "p1", mainSessionId: "m", members: [{ sessionId: "m", role: "main" }] }, [], []);
   const composer = nodes.find((n) => n.kind === "composer");
   assert.deepEqual({ x: composer.x, y: composer.y, w: composer.w, h: composer.h }, { x: 430, y: 220, w: 320, h: 330 });
-  assert.ok(composer.y + composer.h <= 576, "空态引导 top 576 必须在 Composer 下沿之下");
 });
 
 // ── v2.2 波次 2：子会话自动入项目 / 组建方案（浏览器侧）──────────────────────
@@ -480,6 +536,49 @@ test("Agent 卡标题：新会话还没标题时用登记时的角色名兜底�
   // wbSessionRows 会把空标题填成 sessionId：这种「标题 = id」也要退回角色名（真机 2026-11-17）
   const filled = wbCanvasNodes({ projectId: "p", mainSessionId: "m", members: [{ sessionId: "m", role: "main" }, { sessionId: "s-new", title: "后端" }] }, [], [{ sessionId: "s-new", title: "s-new" }]);
   assert.equal(filled.find((n) => n.id === "s-new").title, "后端");
+});
+
+test("Agent 卡标题：当前步骤优先，复用团队与侧栏名称，无名称时显示中文编号", () => {
+  const { wbCanvasNodes } = api();
+  const anonymousId = "eadabf25-17e9-4156-9a0d-c306ac0a7c21";
+  const project = {
+    mainSessionId: "main",
+    members: [
+      { sessionId: "main" },
+      { sessionId: "worker", title: "旧角色" },
+      { sessionId: "stopped", title: "已登记角色" },
+      { sessionId: "helper", title: "另一个角色" },
+      { sessionId: anonymousId, title: anonymousId }
+    ]
+  };
+  const tasks = [
+    { ownerSessionId: "worker", status: "pending", subject: "稍后处理", worktree: "later" },
+    { ownerSessionId: "worker", status: "in_progress", subject: "检查审批状态", worktree: "current" }
+  ];
+  const sessionState = {
+    byId: { stopped: { title: "对照服务日志" }, helper: { title: "侧栏显示名" } },
+    projectionsBySession: {
+      main: { values: { agentTeam: {
+        members: [{ id: "worker", name: "审批复核" }, { id: "helper", name: "接口复核" }],
+        tasks: [{ ownerName: "接口复核", status: "in_progress", subject: "检查接口回包" }]
+      } } },
+      worker: { values: { todos: [{ status: "in_progress", content: "核对驳回分支" }] } },
+      stopped: { values: { todos: [{ status: "in_progress", content: "未做完的旧步骤" }] } }
+    }
+  };
+  const roster = [{ sessionId: "worker", running: false }, { sessionId: "stopped", running: true }];
+  const statusMap = new Map([["worker", { running: true }], ["stopped", { running: false }]]);
+  const nodes = wbCanvasNodes(project, tasks, roster, roster, { sessionState, statusMap });
+  const byId = Object.fromEntries(nodes.map((node) => [node.id, node]));
+  assert.equal(byId.worker.title, "核对驳回分支");
+  assert.equal(byId.worker.sub, "审批复核");
+  assert.equal(byId.worker.task.subject, "检查审批状态");
+  assert.equal(byId.worker.worktree, "current");
+  assert.equal(byId.stopped.title, "对照服务日志");
+  assert.equal(byId.helper.title, "检查接口回包");
+  assert.equal(byId.helper.sub, "接口复核");
+  assert.equal(byId[anonymousId].title, "智能体 4");
+  assert.equal(byId[anonymousId].sessionId, anonymousId);
 });
 
 test("画布：有收编候选时调 POST /projects/:id/adopt（列表不变不重复请求）", async () => {

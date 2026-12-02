@@ -225,6 +225,36 @@ test("reopening the running Claude conversation recovers the project and history
 	} finally { await app.dispose(); }
 });
 
+test("an existing canvas records a resumed solo request before any public reply and exposes only structured progress", async () => {
+	let running = false;
+	const app = await boot({ extraServices: { agents: { get: () => ({ status: running ? "running" : "idle" }) } } });
+	try {
+		await app.act("open");
+		const previous = await app.settled();
+		assert.ok(previous.projectId);
+		const calls = app.calls.length;
+		running = true;
+		app.events.push(user(5, "提审后部署，在验收环境复核本次审批修改。"),
+			{ seq: 6, type: "turn/start", data: {} },
+			{ seq: 7, type: "todo/write", data: { todos: [
+				{ status: "completed", content: "准备变更" }, { status: "in_progress", content: "复核审批状态" }
+			] } },
+			{ seq: 8, type: "tool/call", data: { name: "pwsh", arguments: "private command" } },
+			{ seq: 9, type: "tool/result", data: { message: { content: [{ type: "text", text: "private output" }] } } });
+		await app.act("open");
+		const current = await app.settled();
+		assert.equal(current.projectId, previous.projectId);
+		assert.deepEqual(current.artifacts.map((artifact) => artifact.kind), ["history"]);
+		assert.ok(current.artifacts[0].refs.includes("m5"));
+		const graph = await app.request("/canvas?projectId=" + current.projectId);
+		assert.match(graph.data.elements.find((row) => row.data.key === "m5").data.text, /复核本次审批修改/);
+		assert.equal(app.calls.length, calls);
+		const { data } = await app.request("/sessions/session-a/messages?limit=8");
+		assert.deepEqual(data.progress, { operations: 1, step: "复核审批状态" });
+		assert.doesNotMatch(JSON.stringify(data), /private command|private output/);
+	} finally { await app.dispose(); }
+});
+
 test("waiting for an active team activates a canvas even without a matching draft or catalog intent", async () => {
 	const children = [
 		{ sessionId: "worker-a", parentSessionId: "session-a", status: "running" },
@@ -497,12 +527,14 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		variable(name, provider) { variables.set(name, provider); },
 		context(entry) { contexts.set(entry.name, entry); }
 	};
-	let assemble;
+	let assemble, mainEvents;
 	const app = await boot({ extraServices: { systemPrompt: prompt,
 		tools: { register(tool) { tools.set(tool.name, tool); } },
 		agents: { get: (id) => agents.get(id), list: () => [...agents.values()] },
-		sessions: { list: () => [], get: (id) => agents.get(id)?.session }
+		sessions: { list: () => [], get: (id) => agents.get(id)?.session },
+		sessionQuery: { async readSession(id) { return { events: id === "session-a" ? mainEvents || [] : agents.get(id)?.session.events || [] }; } }
 	}, onAssembly: (hook) => { assemble = hook; } });
+	mainEvents = app.events;
 	const markers = ["保留草莓字段", "重复请求返回 K-713", "原位重试 R-419"];
 	async function modelContext(id, events) {
 		const agent = { id, session: { events } };
@@ -540,7 +572,7 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		const repeated = await post(url, { ...input, action: "confirm", digest: preview.digest, expectedRevision: preview.revision });
 		assert.equal(repeated.version, 1);
 		const reqId = repeated.reqId;
-		const actor = { id: "session-new", status: "running", session: { id: "session-new" }, followup: (message) => delivered.push(message.content[0].text) };
+		const actor = { id: "session-new", status: "running", session: { id: "session-new", events: [] }, followup: (message) => delivered.push(message.content[0].text) };
 		agents.set(actor.id, actor);
 		await post(project + "/members", { sessionId: actor.id });
 		const proposal = await tools.get("whales_propose_tasks").execute({ projectId, items: [{ key: "dev", title: "实现补交", description: "实现并验证该任务" }] }, { agent: { id: "session-a" } });
@@ -568,6 +600,26 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		assert.ok(frozen.documents.some((doc) => doc.markdown === markers[1]));
 		const source = await reader.execute({ ...read, source: frozen.sources.artboards[0] }, { agent: actor });
 		assert.match(source.text, /原位重试 R-419/);
+		const board = catalog.choices.find((row) => row.kind === "design");
+		const prd = catalog.choices.find((row) => row.kind === "prd");
+		function recordRead(callId, args, value) {
+			actor.session.events.push(
+				{ type: "tool/call", data: { callId, name: reader.name, arguments: args } },
+				{ type: "tool/result", data: { message: { source: { callId }, content: reader.output.render(args, value) } } }
+			);
+		}
+		recordRead("frozen-bundle", read, frozen);
+		recordRead("frozen-board", { ...read, source: source.source }, source);
+		const refs = (await app.request(project + "/references")).data.artifacts;
+		const holds = (sessionId, id, action, version) => refs.some((row) =>
+			row.sessionId === sessionId && row.id === id && row.action === action && row.version === version);
+		for (const id of [board.id, prd.id, tech.id]) {
+			assert.ok(holds(actor.id, id, "basis", 1), id + " should remain assigned at the pinned version");
+			assert.ok(holds(actor.id, id, "read", 1), id + " read should link to the frozen version");
+		}
+		assert.ok(!holds(actor.id, tech.id, "read", 2));
+		assert.ok(holds("session-a", tech.id, "create"), "the technical document should keep its author");
+
 		await assert.rejects(reader.execute(read, { agent: { id: "unrelated" } }), /40301/);
 		await assert.rejects(reader.execute({ ...read, source: "../projects.json" }, { agent: actor }), /40401/);
 		const backend = { action: "preview", reqId, sessionId: "session-a", sources: next.sources.filter((ref) => ref.id === tech.id) };

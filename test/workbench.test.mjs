@@ -324,7 +324,8 @@ test("画布节点：主对话=Composer、其余成员=Agent、落点去重成�
   assert.equal(ui.online, true);
   const host = agents.filter((node) => node.sessionId === "s-host")[0];
   assert.equal(host.online, false, "没在跑的成员显示空闲");
-  assert.equal(host.sub, "体检宿主", "Agent 节点副标题 = 它负责的在跑任务");
+  assert.equal(host.title, "体检宿主", "正在执行的任务成为卡片标题");
+  assert.equal(host.sub, "宿主半边", "会话名称留在副标题");
   assert.equal(wbCanvasNodes(null, [], []).filter((node) => node.kind === "composer").length, 1, "没有项目也要有 Composer 占位");
 });
 
@@ -1584,9 +1585,9 @@ test("useWb：subscribe 按 url 稳定，store 通知后自动重画", async () 
 });
 
 
-// ── 25. 空态引导：新建任务在画布内开弹窗，不崩、不跳走 ───────────────────
+// ── 25. 从画布工具栏打开新建任务弹窗 ───────────────────────────────────
 
-test("空态引导：点「新建任务」弹画布内模态，取消关得掉，页面不崩", async () => {
+test("画布工具栏：点「新建任务」弹画布内模态，取消关得掉", async () => {
   // 2026-11-16 真机实测：点「+ 新建任务」→ ReferenceError: views is not defined
   // → 「slot entry crashed in 'main'」→ 整个工作台白屏（页签全没、节点全没）。
   // 离线没抓到是因为空 tasks 时那个分支根本不渲染，变量错误要到点下去才暴露。
@@ -1645,22 +1646,9 @@ test("空态引导：点「新建任务」弹画布内模态，取消关得掉�
       return out.join("");
     };
     collect(view.tree);
-    // 引导节点 = data-kind="guide" 的 .daw-wb-node。（以前这里靠「没有 data-kind」来认，是因为旧代码把 data-kind 误写进了 style 对象里；
-    // 现在引导卡的 data-kind 是真属性，MCP 引导卡已随 MCP 节点一起删除，所以全画布只剩这一张。）
-    const guides = [];
-    const collectGuides = (node) => {
-      if (node === null || node === undefined || typeof node === "boolean") return;
-      if (Array.isArray(node)) { node.forEach(collectGuides); return; }
-      if (typeof node !== "object") return;
-      if (typeof node.type === "string" && node.props && typeof node.props.className === "string"
-        && node.props.className.split(" ").indexOf("daw-wb-node") >= 0 && node.props["data-kind"] === "guide") guides.push(node);
-      collectGuides(node.props ? node.props.children : undefined);
-    };
-    collectGuides(view.tree);
-    assert.equal(guides.length, 1, "空画布要有引导节点");
-
+    assert.ok(!view.flow().nodes.some((node) => node.id === "__guide"));
     const newTask = buttons.filter((b) => textsOf(b).indexOf("新建任务") >= 0)[0];
-    assert.ok(newTask, "引导节点要有「新建任务」按钮");
+    assert.ok(newTask, "工具栏要有「新建任务」按钮");
     // 关键：点了不能抛（抛了就是整个 main 槽位崩掉）
     assert.doesNotThrow(() => { newTask.props.onClick({ stopPropagation() {} }); view.rerender(); }, "点新建任务不能抛");
     const modals = [];
@@ -1686,7 +1674,6 @@ test("空态引导：点「新建任务」弹画布内模态，取消关得掉�
     };
     collectNodes(view.tree);
     assert.ok(nodes.some((node) => node.props["data-kind"] === "composer"));
-    assert.ok(nodes.some((node) => node.props["data-kind"] === "guide"));
     // 取消关得掉（按钮要重新收集：上面的 buttons 是点之前的快照，弹窗里的不在里面）
     const modalButtons = [];
     const collectInto = (node, sink) => {
@@ -1705,6 +1692,7 @@ test("空态引导：点「新建任务」弹画布内模态，取消关得掉�
     collectModals(view.tree);
     assert.equal(modals.length, 0, "取消要能关掉");
   } finally {
+    mount(() => null, {});
     api.wbCache.reset();
   }
 });

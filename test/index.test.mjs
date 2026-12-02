@@ -3996,6 +3996,52 @@ describe("v2.2 波次 5：whales_flow_read / whales_flow_draw", () => {
     edges: [{ from: "s", to: "chk" }, { from: "chk", to: "map", label: "否" }, { from: "chk", to: "ghost", label: "是" }]
   };
 
+  test("画布关系记录流程图作者、子 Agent 读取及编辑；失败或项目外结果不连线", async () => {
+    const { h, projectId } = await setup();
+    const url = `/agent-whales/api/projects/${projectId}/references`;
+    const worker = { id: "session-worker" };
+    await h.call("POST", `/agent-whales/api/projects/${projectId}/members`, { sessionId: worker.id });
+    const log = [user(1, "将表头缺失标记为失败"), assistant(2, "请重新上传")];
+    h.sessionLogs.set(worker.id, log);
+    const created = await draw(h, flow);
+    assert.equal(created.created, true);
+    assert.equal((await draw(h, { ...flow, flowId: "other" })).created, true);
+
+    async function run(name, args, seq, differentProject) {
+      const tool = h.tools[name];
+      const callId = "op-" + seq;
+      const exec = { agent: worker, name, callId };
+      log.push({ type: "tool/call", seq, data: { callId, name, arguments: args } });
+      let value;
+      await h.listeners["tools/execute"](exec, async () => {
+        const { artifacts } = (await h.call("GET", url)).body.data;
+        if (seq === 3) assert.ok(artifacts.some((row) => row.sessionId === worker.id && row.id === "flow:main" && row.action === "reading"));
+        value = await tool.execute(args, exec);
+      });
+      const blocks = tool.output.render(args, differentProject ? { ...value, projectId: "another-project" } : value);
+      log.push({ type: "tool/result", seq: seq + 1, data: { message: { toolCallId: callId, content: blocks } } });
+      h.listeners["tools/result"](exec, { isError: false });
+      return value;
+    }
+
+    const read = await run("whales_flow_read", { flowId: "main" }, 3);
+    assert.deepEqual(read.flows.map((item) => item.groupId), ["flow:main"]);
+    assert.equal((await run("whales_flow_read", { flowId: "other" }, 5, true)).flows.length, 1);
+    const changed = structuredClone(flow);
+    changed.nodes[1].text = "缺表头？";
+    const write = await run("whales_flow_draw", changed, 7);
+    assert.equal(write.created, false);
+    const failed = await run("whales_flow_draw", { ...flow, flowId: "other", nodes: [] }, 9);
+    assert.equal(failed.drawn, false);
+
+    const { artifacts, canvasRevision } = (await h.call("GET", url)).body.data;
+    assert.equal(canvasRevision, write.rev);
+    assert.deepEqual(artifacts.filter((row) => row.sessionId === worker.id).map(({ id, action }) => [id, action]).sort(),
+      [["flow:main", "edit"], ["flow:main", "read"]]);
+    assert.ok(artifacts.some((row) => row.sessionId === as.agent.id && row.id === "flow:main" && row.action === "create"),
+      "后续编辑不覆盖最初生成者");
+  });
+
   test("flow_read：列出可引用消息编号；非项目会话只读不建项目（flows 空 + 提示）", async () => {
     const { h } = await setup();
     const read = await h.tools.whales_flow_read.execute({}, as);
@@ -5040,13 +5086,19 @@ describe("办公室实时子 agent 名册", () => {
     assert.equal(method.status, 405);
   });
   test("新版宿主目录缺子会话时，用官方子代理树补父子关系、名字和运行态", async () => {
-    const h = await officeHost([], {
+    const h = await officeHost([
+      { id: "unnamed-child", status: "running", session: { title: "unnamed-child", header: { parentSessionId: "session-a" } } }
+    ], {
       rootOf: (agent) => agent,
-      listDescendants: async (id) => id === "session-a" ? [{ sessionId: "tree-child", parentSessionId: "session-a", description: "代码审查", status: "running" }] : []
+      listDescendants: async (id) => id === "session-a" ? [
+        { sessionId: "tree-child", parentSessionId: "session-a", description: "代码审查", status: "running" },
+        { sessionId: "unnamed-child", parentSessionId: "session-a", description: "核对服务端日志", status: "running" }
+      ] : []
     });
     const projectId = await createProject(h);
     const rows = (await h.call("GET", `/agent-whales/api/projects/${projectId}/office`)).body.data.sessions;
     assert.deepEqual(rows.find((row) => row.sessionId === "tree-child"), { sessionId: "tree-child", title: "代码审查", live: true, running: true, parentSessionId: "session-a" });
+    assert.equal(rows.find((row) => row.sessionId === "unnamed-child").title, "核对服务端日志");
   });
   test("手动移出的子 agent、其后代和已归属其他项目的子 agent 不混入办公室", async () => {
     const children = [

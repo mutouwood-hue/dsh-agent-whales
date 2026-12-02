@@ -38,6 +38,10 @@ test("保留 DSH 右侧栏画布 body 与 guide 注册", () => {
   const seat = registrations.find((row) => row.options.name === "sidebar.right.pane.tab");
   assert.ok(seat, "右侧栏画布 body 要注册");
   assert.equal(seat.options.key, "agent-whales-canvas");
+  assert.deepEqual(seat.options.children, { "whales.sidebar.session": { kind: "single", scope: "session" } });
+  assert.ok(registrations.some((row) => row.options.name === "whales.sidebar.session"));
+  const main = registrations.find((row) => row.options.name === "main");
+  assert.deepEqual(main.options.children, { "whales.canvas.session": { kind: "single", scope: "session" } });
   assert.equal(tabTypes.length, 1);
   assert.equal(tabTypes[0].kind, "whales-canvas");
   assert.ok(tabTypes[0].guide.some((entry) => entry.id === "whales-canvas"));
@@ -79,19 +83,25 @@ test("手动打开尚未绑定的右侧栏会恢复项目画布，无需重新�
     return { code: 200, data: {} };
   } });
   const seats = [];
+  const retained = [];
+  const rendered = [];
   plugin.apply({
     effect: (run) => run(),
     slots: { inject: (_slot, add) => add(), register: (options, component) => { seats.push({ options, component }); return () => {}; } },
-    locale: { register: () => () => {} }
+    locale: { register: () => () => {} },
+    sessions: { retain(id) { retained.push(id); return { id, release() {} }; } }
   });
   const sidebar = seats.find(({ options }) => options.name === "sidebar.right.pane.tab").component;
   try {
-    const current = mount(sidebar, { sessionId: project.mainSessionId });
+    const current = mount(sidebar, { sessionId: project.mainSessionId, SessionProvider: () => null,
+      renderSlot(name, owner) { rendered.push([name, owner.wbExpectedSessionId]); return null; } });
     await current.settle();
     assert.deepEqual(requested, [{ sessionId: project.mainSessionId, action: "open" }]);
     const text = JSON.stringify(current.tree);
     assert.match(text, /审批配置协作/);
     assert.doesNotMatch(text, /当前对话还没有项目画布/);
+    assert.deepEqual(retained, [project.mainSessionId]);
+    assert.ok(rendered.some(([name, id]) => name === "whales.sidebar.session" && id === project.mainSessionId));
   } finally {
     mount(() => null, {});
     plugin.__test.wbCache.reset();

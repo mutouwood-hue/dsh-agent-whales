@@ -50,15 +50,19 @@ test("文件盒本地搜索支持路径和主题词，切换筛选和选择文�
   const { wbReferenceNodes, wbSearchReferences, WbFileTray } = loadPlugin({ react: shim }).plugin.__test;
   const refs = { files: [
     file("src/approval/idempotency.ts", 5), file("tests/approval/approval-retry.test.ts", 4),
-    file("src/pages/approval/ApprovalDetail.tsx", 3), file("config/permissions.yml", 2), file("src/api/routes.ts", 1)
+    file("src/pages/approval/ApprovalDetail.tsx", 3), file("config/permissions.yml", 2), file("src/api/routes.ts", 1, { main: { read: 1 }, child: { read: 1, write: 1 } })
   ] };
   const rows = wbReferenceNodes(refs, ["main"]).nodes[0].tray;
   assert.deepEqual(wbSearchReferences(rows, "重试", "all").map((row) => row.title), ["idempotency.ts", "approval-retry.test.ts"]);
   assert.deepEqual(wbSearchReferences(rows, "SRC\\API 路由", "all").map((row) => row.title), ["routes.ts"]);
   const opened = [];
-  const view = mount(WbFileTray, { files: rows, category: "code", onPick: (id) => opened.push(id) });
+  const view = mount(WbFileTray, { files: rows, agentId: "child", category: "code", onPick: (id) => opened.push(id) });
   const find = (predicate) => { let hit; walk(view.tree, (node) => { if (predicate(node)) hit = node; }); return hit; };
   assert.match(view.tree.props.className, /nowheel/);
+  const related = [];
+  walk(view.tree, (node) => { if (node.props?.["data-related"] === "true") related.push(node); });
+  assert.deepEqual(related.map((node) => node.props.title), ["C:/project/src/api/routes.ts"]);
+  assert.equal(related[0].props.children.at(-1).props.children, "读过 · 改过");
   find((node) => node.type === "input").props.onChange({ target: { value: "重试" } });
   view.rerender();
   find((node) => node.type === "button" && node.props.children === "测试").props.onClick();
@@ -93,8 +97,14 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     if (path === "/projects/p1") return ok({ project: { projectId: "p1", mainSessionId: "main", members: [{ sessionId: "main" }], links: [] } });
     if (path === "/sessions") return ok({ sessions: [{ sessionId: "main", live: true }] });
     if (path === "/projects/p1/agents") return ok({ sessions: roster });
-    if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1)] });
-    if (path === "/canvas?projectId=p1") return ok({ nodes: { "files:documents": { x: 24, y: 980 } }, elements: [] });
+    if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1, { child: { read: 1 }, main: { read: 1 } })], artifacts: [
+      { sessionId: "child", id: "prd:draft", action: "read", version: 2 },
+      { sessionId: "child", id: "prd:draft", action: "basis", version: 2 },
+      { sessionId: "grand", id: "prd:draft", action: "create" }
+    ] });
+    if (path === "/canvas?projectId=p1") return ok({ nodes: { "files:documents": { x: 24, y: 980 } }, elements: [
+      { id: "prd:draft", kind: "note", data: { draftKind: "prd", title: "补交 PRD", markdown: "验收标准" } }
+    ] });
     return ok({ nodes: {}, elements: [], tasks: [], members: [] });
   } });
   const api = loaded.plugin.__test;
@@ -103,18 +113,52 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
   globalThis.setInterval = (fn, ms) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; };
   globalThis.clearInterval = (id) => timers.delete(id);
   try {
-    const view = await flowMount(mount, api, { projectId: "p1", onOpenSession: (...args) => opened.push(args) }, loaded);
+    const sessionState = {
+      byId: { child: { title: "核对审批代码" } },
+      projectionsBySession: { child: { values: { todos: [{ status: "in_progress", content: "检查批量审批" }] } } }
+    };
+    const view = await flowMount(mount, api, { projectId: "p1", sessionState, onOpenSession: (...args) => opened.push(args) }, loaded);
     assert.ok(!view.flow().nodes.some((node) => node.id === "child"));
     roster = [...roster, { sessionId: "child", title: "子代理", parentSessionId: "main", running: true, live: true }, { sessionId: "grand", title: "孙代理", parentSessionId: "child", running: true, live: true }];
     for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();
     await view.settle(10);
     const child = view.flow().nodes.find((node) => node.id === "child");
     assert.ok(child);
+    const labels = {};
+    walk(child.data.el, (element) => {
+      const className = element.props?.className;
+      if (className === "daw-wb-node-name" || className === "daw-wb-node-sub") labels[className] = element.props.children;
+    });
+    assert.deepEqual(labels, { "daw-wb-node-name": "检查批量审批", "daw-wb-node-sub": "核对审批代码" });
     assert.ok(view.flow().nodes.some((node) => node.id === "grand"));
     child.data.el.props.onDoubleClick();
     assert.deepEqual(opened, [["child", "main"]]);
     assert.equal(child.data.canConnect, false);
     assert.equal(view.flow().edges.filter((edge) => edge.data?.kind === "subagent" && edge.selectable === false).length, 2);
+    assert.ok(!view.flow().edges.some((edge) => edge.data?.kind === "artifact"));
+    view.flow().onNodeClick({}, child);
+    await view.settle();
+    const related = () => view.flow().nodes.filter((node) => node.className?.includes("daw-wb-node-related")).map((node) => node.id).sort();
+    assert.deepEqual(related(), ["file:PRD.md", "grand", "main", "prd:draft"]);
+    const reads = view.flow().edges.find((edge) => edge.data?.kind === "artifact");
+    assert.deepEqual([reads.source, reads.target, reads.label], ["prd:draft", "child", "读过 v2 · 开发依据 v2"]);
+    assert.match(reads.className, /daw-wb-edge-related/);
+    assert.equal(reads.selectable, false);
+    assert.equal(reads.markerEnd.type, "arrowclosed");
+    assert.ok(!view.flow().edges.find((edge) => edge.source === "file:PRD.md" && edge.target === "main").className.includes("daw-wb-edge-related"));
+    view.flow().onNodeClick({}, view.flow().nodes.find((node) => node.id === "grand"));
+    await view.settle();
+    assert.deepEqual(related(), ["child", "prd:draft"]);
+    const creates = view.flow().edges.find((edge) => edge.data?.kind === "artifact");
+    assert.deepEqual([creates.source, creates.target, creates.label], ["grand", "prd:draft", "生成"]);
+    view.flow().onNodeClick({}, view.flow().nodes.find((node) => node.id === "prd:draft"));
+    await view.settle();
+    assert.deepEqual(related(), ["child", "grand"]);
+    assert.equal(view.flow().edges.filter((edge) => edge.data?.kind === "artifact").length, 2);
+    view.flow().onPaneClick();
+    await view.settle();
+    assert.deepEqual(related(), []);
+    assert.ok(!view.flow().edges.some((edge) => edge.data?.kind === "artifact"));
     const yOf = (id) => view.flow().nodes.find((node) => node.id === id).position.y;
     assert.ok(yOf("files:documents") < 980);
     const beforeCollapse = yOf("file:PRD.md");

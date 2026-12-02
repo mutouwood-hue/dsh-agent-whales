@@ -79,17 +79,14 @@ test("锚点按相对位置选边：同列上下排走上下边，左右排走�
   assert.deepEqual([byId["relay:b|a"].sourceHandle, byId["relay:b|a"].targetHandle], ["s-t", "t-b"]);
 });
 
-test("节点清单：派生节点与空态引导，画布操作不占节点", () => {
+test("节点清单：只有派生节点，画布操作不占节点", () => {
   const { wbFlowItems } = api();
-  const el = { type: "div", props: {} };
   const items = wbFlowItems({
     nodes: [{ id: "m", kind: "composer", x: 430, y: 220, w: 320 }, { id: "a", kind: "agent", x: 800, y: 24, w: 200 }],
-    nodeEl: (node) => ({ type: "div", props: { "data-id": node.id } }),
-    emptyGuideEl: el
+    nodeEl: (node) => ({ type: "div", props: { "data-id": node.id } })
   });
-  assert.deepEqual(items.map((item) => item.id), ["m", "a", "__guide"]);
+  assert.deepEqual(items.map((item) => item.id), ["m", "a"]);
   assert.equal(items.find((item) => item.id === "a").el.props["data-id"], "a");
-  assert.deepEqual(items.filter((item) => item.handles === false).map((item) => item.id), ["__guide"]);
   const bare = wbFlowItems({ nodes: [{ id: "m", kind: "composer", x: 0, y: 0, w: 1 }] });
   assert.deepEqual(bare.map((item) => [item.id, item.el]), [["m", null]], "没给 nodeEl：节点仍在，只是没有卡片内容，不抛");
 });
@@ -484,6 +481,28 @@ function mountFlowStage(initial) {
   const view = mount(WbFlowStage, props);
   return { props, view, flow: () => flow };
 }
+
+test("画布滚轮平移、跨平台修饰键横移与光标居中缩放", () => {
+  const { wbWheelViewport } = api();
+  const viewport = { x: -20, y: 60, zoom: 1 };
+  const bounds = { left: 120, top: 80, width: 900, height: 600 };
+  const wheel = (deltaX, deltaY, modifiers = {}, initial = viewport) => wbWheelViewport(initial, {
+    deltaX, deltaY, clientX: 420, clientY: 350, deltaMode: 0, ...modifiers
+  }, bounds);
+  assert.deepEqual(wheel(0, 60), { x: -20, y: 0, zoom: 1 });
+  assert.deepEqual(wheel(-12, 6), { x: -8, y: 54, zoom: 1 });
+  assert.deepEqual(wheel(0, 3, { shiftKey: true, deltaMode: 1 }), { x: -80, y: 60, zoom: 1 });
+  assert.deepEqual(wheel(60, 0, { shiftKey: true }), { x: -80, y: 60, zoom: 1 });
+
+  const zoomIn = wheel(0, -8, { ctrlKey: true });
+  assert.ok(zoomIn.zoom > 1 && zoomIn.zoom < 1.05, "捏合小幅输入会逐步缩放");
+  assert.ok(Math.abs((300 - zoomIn.x) / zoomIn.zoom - 320) < 1e-6);
+  assert.ok(Math.abs((270 - zoomIn.y) / zoomIn.zoom - 210) < 1e-6);
+  const zoomOut = wheel(0, 8, { metaKey: true }, zoomIn);
+  assert.ok(Math.abs(zoomOut.zoom - 1) < 1e-6);
+  assert.equal(wheel(0, -1000, { ctrlKey: true }, { ...viewport, zoom: 3.9 }).zoom, 4);
+  assert.equal(wheel(0, 1000, { metaKey: true }, { ...viewport, zoom: 0.11 }).zoom, 0.1);
+});
 
 test("画布拖动：放手后保留落点，过时快照和快速二次拖动都不会把节点拉回去", async () => {
   const board = { id: "board:a", kind: "artboard", w: 460, rf: { position: { x: 100, y: 100 } } };
