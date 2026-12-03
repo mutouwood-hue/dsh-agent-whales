@@ -323,7 +323,7 @@ function DesignExport({ target, exportRef, labels = defaultExportLabels }) {
 // ── 节点：组件 / 画板 ────────────────────────────────────────────────────────
 
 const chrome = {
-	card: { background: "var(--daw-surface, #fff)", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, boxShadow: "0 6px 18px rgba(0,0,0,.06)", overflow: "hidden" },
+	card: { background: "var(--daw-glass-card, var(--daw-surface, #fff))", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, boxShadow: "0 6px 18px rgba(0,0,0,.06)", overflow: "hidden" },
 	head: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid var(--daw-border, #dce2ee)", fontSize: 12, cursor: "grab", whiteSpace: "nowrap" },
 	tag: { fontSize: 10, padding: "2px 6px", borderRadius: 999, background: "var(--daw-accent-bg, #f9effa)", color: "var(--daw-accent, #c05bd0)", fontWeight: 600 },
 	muted: { color: "var(--daw-text-muted, #8a93a6)" }

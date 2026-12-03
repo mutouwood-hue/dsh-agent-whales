@@ -203,7 +203,7 @@ export const VIEW_CSS = DEEP_VIEW_CSS + `
 
 // ── 节点外壳（与 PrototypeNode 同款，卡片风格跟画布 token 走）──────────────────
 const chrome = {
-	card: { background: "var(--daw-surface, #fff)", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, boxShadow: "0 6px 18px rgba(0,0,0,.06)", overflow: "hidden", fontSize: 12 },
+	card: { background: "var(--daw-glass-card, var(--daw-surface, #fff))", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, boxShadow: "0 6px 18px rgba(0,0,0,.06)", overflow: "hidden", fontSize: 12 },
 	head: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid var(--daw-border, #dce2ee)", cursor: "grab", whiteSpace: "nowrap" },
 	tag: { fontSize: 10, padding: "2px 6px", borderRadius: 999, fontWeight: 600 },
 	btn: { fontSize: 11, padding: "3px 8px", borderRadius: 6, border: "1px solid var(--daw-border, #dce2ee)", background: "var(--daw-surface, #fff)", color: "var(--daw-text, #1b2333)", cursor: "pointer" },

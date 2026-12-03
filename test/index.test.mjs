@@ -4189,7 +4189,14 @@ describe("v2.2 波次 6：组件包 / 原型", () => {
     const projectId = await createProject(h);
     h.sessionLogs.set("session-a", [{ type: "user/message", seq: 1, data: { content: [{ type: "text", text: "导入弹窗要有上传区和映射表" }], source: { kind: "user" } } }]);
     const as = { agent: { id: "session-a" } };
-    const puck = { content: [{ type: "Dialog", props: { title: "导入", content: [{ type: "Upload", props: {} }, { type: "Table", props: { columns: "源字段,目标字段", rows: 2 } }] } }] };
+    const frame = { x: 64, y: 40, w: 490, h: 280 };
+    const uploadFrame = { x: 30, y: 16, w: 300, h: 100 };
+    const puck = { content: [{ type: "Dialog", props: {
+      id: "dialog", title: "导入", dshFrame: frame, dshLayout: "free", content: [
+        { type: "Upload", props: { id: "upload", dshFrame: uploadFrame } },
+        { type: "Table", props: { id: "mapping", columns: "源字段,目标字段", rows: 2 } }
+      ]
+    } }] };
     const noRef = await h.tools.whales_prototype_draw.execute({ title: "导入弹窗", puck, sourceMessageIds: ["m9"] }, as);
     assert.equal(noRef.drawn, false);
     const drawn = await h.tools.whales_prototype_draw.execute({ title: "导入弹窗", puck, sourceMessageIds: ["m1"] }, as);
@@ -4200,11 +4207,42 @@ describe("v2.2 波次 6：组件包 / 原型", () => {
     assert.equal(el.kind, "prototype");
     assert.equal(el.provenance.by, "agent");
     assert.equal(el.data.puck.content[0].type, "Dialog");
+    assert.equal(el.data.puck.root.props.dshLayout, "free");
+    assert.deepEqual(el.data.puck.content[0].props.dshFrame, frame);
+    assert.ok(el.data.puck.content[0].props.content[1].props.dshFrame.y > uploadFrame.y);
     // 人在画布上改过（经元素路由）→ 锁定
     await h.call("POST", "/agent-whales/api/canvas/elements", { projectId, expectedRevision: canvas.body.data.rev, upsert: [Object.assign({}, el, { data: Object.assign({}, el.data, { title: "人改的标题" }) })] });
     const again = await h.tools.whales_prototype_draw.execute({ title: "导入弹窗 v2", puck, sourceMessageIds: ["m1"] }, as);
     assert.equal(again.drawn, false);
     assert.match(again.reason, /锁定/);
+    const snapshot = await h.tools.whales_flow_read.execute({ prototypeId: "main" }, as);
+    assert.equal(snapshot.prototype.title, "人改的标题");
+    assert.equal(snapshot.prototype.puck.content[0].type, "Dialog");
+    const request = { basedOnPrototypeId: "main", title: "导入弹窗候选稿", puck, sourceMessageIds: ["m1"] };
+    assert.equal((await h.tools.whales_prototype_draw.execute({ ...request, prototypeId: "main" }, as)).drawn, false);
+    assert.equal((await h.tools.whales_prototype_draw.execute({ ...request, prototypeId: "review-new", basedOnPrototypeId: "unavailable" }, as)).drawn, false);
+    const beforeDraft = await h.call("GET", `/agent-whales/api/canvas?projectId=${projectId}`);
+    await h.call("POST", "/agent-whales/api/canvas/elements", { projectId, expectedRevision: beforeDraft.body.data.rev,
+      upsert: [{ id: "comp:agenda", kind: "component", data: { propsSchema: {} } }] });
+    const candidate = { ...request, prototypeId: "review-new", puck: { content: [
+      { type: "Dialog", props: { id: "dialog", title: "调整后", content: [
+        { type: "Upload", props: { id: "upload" } },
+        { type: "Table", props: { id: "mapping", dshFrame: { x: 210, y: 28, w: 280, h: 140 } } }
+      ] } },
+      { type: "project:agenda", props: {} }
+    ] } };
+    assert.equal((await h.tools.whales_prototype_draw.execute(candidate, as)).drawn, true);
+    const updated = await h.call("GET", `/agent-whales/api/canvas?projectId=${projectId}`);
+    assert.equal(updated.body.data.elements.find((row) => row.id === "proto:main").data.title, "人改的标题");
+    const savedDraft = updated.body.data.elements.find((row) => row.id === "proto:review-new").data;
+    assert.equal(savedDraft.basedOnPrototypeId, "main");
+    assert.equal(savedDraft.puck.content.at(-1).type, "project:agenda");
+    assert.equal(savedDraft.puck.root.props.dshLayout, "free");
+    assert.equal(savedDraft.puck.content[0].props.dshLayout, "free");
+    assert.deepEqual(savedDraft.puck.content[0].props.dshFrame, frame, "保留原容器的位置");
+    assert.deepEqual(savedDraft.puck.content[0].props.content[0].props.dshFrame, uploadFrame, "保留没有改动的图层");
+    assert.equal(savedDraft.puck.content[0].props.content[1].props.dshFrame.x, 210, "写入候选稿指定的新坐标");
+    assert.match(host.validatePrototypeData({ content: [{ type: "Input", props: { dshFrame: { x: "20" } } }] }).error, /有限数值/);
     await assert.rejects(h.tools.whales_prototype_draw.execute({ title: "x", puck: { content: [{ type: "Nope" }] }, sourceMessageIds: ["m1"] }, as), /不认识的组件/);
   });
 

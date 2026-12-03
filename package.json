@@ -24,6 +24,7 @@
     "lib/client.mermaid.js",
     "lib/LICENSE-mermaid",
     "lib/prototype-vocab.js",
+    "lib/prototype-layout.js",
     "lib/auto-dispatch.js",
     "lib/proactive.js",
     "lib/requirements.js",
