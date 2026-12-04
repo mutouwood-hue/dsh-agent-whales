@@ -687,7 +687,7 @@ test("布局：Agent 列行距不小于卡高（真机曾两两叠 10px），且
   }
 });
 
-test("项目待办只展示主对话的提问，能直接提交并在另一入口回答后同步移除", async () => {
+test("项目待办排除项目外的提问，主会话可直接提交并同步移除", async () => {
   const { shim, mount } = createMount({ effects: true });
   const loaded = flowLoadPlugin(shim);
   installDocumentStub();
@@ -741,6 +741,43 @@ test("项目待办只展示主对话的提问，能直接提交并在另一入�
       assert.equal(buttonByText(modal(), "chat.question.submit"), undefined);
       buttonByText(modal(), "chat.openFull").props.onClick();
       assert.deepEqual(opened, [main]);
+    } finally { mount(() => null, {}); api.wbCache.reset(); }
+  });
+});
+
+test("项目待办同时列出主会话审批和临时子会话的问题，并排除其他项目", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const main = "session-main";
+  const child = "runtime-child";
+  const approval = fakeQuestion({ sessionId: main, kind: "approval", questions: undefined });
+  const review = fakeQuestion({ sessionId: child, kind: "plan-review", review: {}, questions: [] });
+  const statuses = new Map([[main, { pendingInteraction: approval }], [child, { pendingInteraction: review }],
+    ["unrelated", { pendingInteraction: fakeQuestion() }]]);
+  const opened = [];
+  await withFetch(path => path === "/projects/p1/agents" ? ok({ sessions: [
+    { sessionId: child, parentSessionId: main, title: "临时成员" }
+  ] }) : canvasFetch(path), async () => {
+    const view = await flowMount(mount, api, { t: KEY, projectId: "p1", useSessionStatus: select => select(statuses),
+      onOpenSession: (...args) => opened.push(args) }, loaded);
+    try {
+      const open = () => byTag(view.view.tree, "button").find(b => texts(b).startsWith("[nav.inbox]")).props.onClick();
+      const cards = () => byTag(view.view.tree, "div").filter(node => node.props["data-inbox-session"]);
+      open();
+      await view.settle();
+      assert.deepEqual(cards().map(n => n.props["data-inbox-session"]), [main, child]);
+      assert.match(texts(cards()[0]), /office.wait.approval/);
+      assert.match(texts(cards()[1]), /临时成员.*office.wait.plan-review/);
+      buttonByText(cards()[1], "chat.openFull").props.onClick();
+      assert.deepEqual(opened, [[child, main]]);
+      open();
+      await view.settle();
+      approval.set({ closed: true });
+      await view.settle();
+      assert.deepEqual(cards().map(n => n.props["data-inbox-session"]), [child]);
+      assert.deepEqual(approval.answered, []);
     } finally { mount(() => null, {}); api.wbCache.reset(); }
   });
 });

@@ -104,6 +104,41 @@ test("页签文案：新增 table 键中英都有；tab.tasks / tab.brief / tab.
   assert.equal(t.wbTabOf("toString"), "canvas", "Object.prototype 上的名字不是页签");
 });
 
+test("全局待办保留需求及验收原因、提案 ID、回报任务 ID", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  installDocumentStub();
+  const { wbCache, WbInboxPage } = loadPlugin({ react: shim }).plugin.__test;
+  const items = [
+    ["requirements", { kind: "requirement", reqId: "r2", attention: "e2e-mismatch" }, "inbox.action.requirement"],
+    ["proposals", { kind: "proposal", proposalId: "proposal-2" }, "inbox.action.proposal"],
+    ["worker", { kind: "task", taskId: "task-2" }, "inbox.action.report"]
+  ];
+  const original = globalThis.fetch;
+  const destinations = [];
+  globalThis.fetch = async url => ({ ok: true, json: async () => String(url).includes("/inbox")
+    ? ok({ groups: items.map(([key, item]) => ({ key, label: key, items: [{ ...item, projectId: "p2" }] })) }) : ok({}) });
+  try {
+    await wbCache.read("/inbox");
+    const view = mount(WbInboxPage, { t: KEY, onNavigate: target => destinations.push(target) });
+    await view.settle(10);
+    for (const [, , action] of items) {
+      const buttons = [];
+      collect(view.tree, buttons, node => node.type === "button" && texts(node) === KEY(action));
+      assert.equal(buttons.length, 1);
+      buttons[0].props.onClick();
+    }
+    assert.deepEqual(destinations, [
+      { kind: "workbench", projectId: "p2", tab: "canvas", inboxItem: { reqId: "r2", attention: "e2e-mismatch" } },
+      { kind: "workbench", projectId: "p2", tab: "canvas", inboxItem: { proposalId: "proposal-2" } },
+      { kind: "workbench", projectId: "p2", tab: "table", inboxTask: { projectId: "p2", taskId: "task-2" } }
+    ]);
+  } finally {
+    mount(() => null, {});
+    wbCache.reset();
+    globalThis.fetch = original;
+  }
+});
+
 test("「需要我处理」里点任务类待办 → 去「表格」页签（不是已删除的 tasks）", async () => {
   const { shim, mount } = createMount({ effects: true });
   installDocumentStub();
