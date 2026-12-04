@@ -29,7 +29,7 @@ export default function ApprovalTimeline({ label }: { label?: string }) {
 `;
 
 test("依赖齐全（sucrase / @babel/parser / magic-string），缺任何一个都要能被显式发现", () => {
-	assert.equal(designDepsReady(), true, "插件 dependencies 里应自带三个编译依赖");
+	assert.equal(designDepsReady(), true, "插件发布包应自带三个编译依赖");
 });
 
 test("编译：TSX → CommonJS，成功时给 code + jsxTable；JSX 上带 data-wsrc（评论钉/改写的锚点）", () => {

@@ -223,6 +223,9 @@ test("package.json：files 覆盖运行期必需文件与 exports 目标", () =>
     assert.ok(manifest.files.includes(file), "files 白名单缺少 " + file);
     assert.ok(existsSync(join(pluginDir, file)), "运行期文件不存在：" + file);
   }
+  for (const file of ["lib/design/compiler-runtime.cjs", "lib/design/utilities-runtime.cjs", "lib/design/LICENSE-design-host"]) {
+    assert.ok(filesCover(manifest.files, file) && existsSync(join(pluginDir, file)), "发布包缺少画板运行文件：" + file);
+  }
   assert.ok(
     manifest.files.some((entry) => entry === "locale/*.json" || entry.startsWith("locale/")),
     "files 必须覆盖 locale"

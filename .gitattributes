@@ -6,3 +6,4 @@
 *.ico binary
 *.gif binary
 *.tgz binary
+lib/design/*-runtime.cjs linguist-generated=true -whitespace

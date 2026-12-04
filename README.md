@@ -1155,6 +1155,8 @@ node tools/build-manifest.mjs --check
    - 本目录的绝对路径（本地开发时）
 3. 浏览器半边改动只需 `Ctrl+R` 刷新页面；**宿主半边（提示策略、活动接口）必须重启 App**。
 
+`futher` 分支从 `0.26.10-local.14` 起内置画板的 TSX 编译器和预览样式生成器。新电脑可直接安装该版本的 `.tgz` 或 `github:mutouwood-hue/dsh-agent-whales#futher`，重启 DSH 后即可生成画板。此前编译失败的画板需要在原对话中重新执行写入。
+
 **命令行管理的 profile（如 `web`）**：
 
 ```powershell
