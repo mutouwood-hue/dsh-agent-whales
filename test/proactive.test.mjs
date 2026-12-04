@@ -347,8 +347,9 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		await app.act("open");
 		const original = await app.settled();
 		app.events.push(user(5, "产品需求：用户可以在详情页点击补交按钮，驳回后转人工。接口需要幂等和失败重试。"), assistant(6, "确认验收标准：重复提交只产生一单。界面提供补交成功和失败两种状态。"));
+		const prdText = ["## 规则", "重复提交只产生一单。".repeat(700), "## 审批路径", "```mermaid", "flowchart TD", "A --> B", "```"].join("\n");
 		app.reply({
-			prd: { title: "审批补交", markdown: "## 验收\n重复提交只产生一单。", sourceMessageIds: ["m5", "m999"] },
+			prd: { title: "审批补交", markdown: prdText, sourceMessageIds: ["m5", "m999"] },
 			technical: { title: "补交接口", markdown: "## 接口\n使用幂等键。", sourceMessageIds: ["m5", "m6"] },
 			design: { title: "补交详情", sourceMessageIds: ["m5"], source: "export default function Board(){return <main><h1>补交详情</h1><button>补交</button></main>}" }
 		});
@@ -368,7 +369,8 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		assert.match(writePrompt, /沿着一个关键执行路径/);
 		assert.doesNotMatch(writePrompt, /以第一次读文档|以第一次接手的工程师|expectedRevision/);
 		assert.deepEqual(prd.refs, ["m5"]);
-		assert.match(prd.markdown, /只产生一单/);
+		assert.equal(prd.markdown, prdText, "保存完整正文，包括超过旧草稿长度和普通便签容量的 Mermaid 图");
+		assert.match(writePrompt, /PRD 正文对应章节/);
 		const board = next.artifacts.find((artifact) => artifact.kind === "design");
 		const source = await app.request("/design/source?projectId=" + next.projectId + "&kind=artboard&id=" + board.id.slice(6), undefined, app.token);
 		assert.match(source.data.source, /补交详情/);

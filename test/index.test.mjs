@@ -4417,10 +4417,12 @@ describe("v2.2 波次 6：组件包 / 原型", () => {
     await assert.rejects(h.tools.whales_prototype_draw.execute({ title: "x", puck: { content: [{ type: "Nope" }] }, sourceMessageIds: ["m1"] }, as), /不认识的组件/);
   });
 
-  test("原型元素单独放宽到 64KB，其他元素仍 16KB", () => {
+  test("原型和文档草稿允许 64KB，普通便签仍为 16KB", () => {
     const big = "x".repeat(20000);
     assert.equal(host.cleanCanvasElement({ id: "p", kind: "prototype", data: { puck: { content: [], note: big } } }).error, undefined);
     assert.match(host.cleanCanvasElement({ id: "n", kind: "note", data: { text: big } }).error, /16KB/);
+    assert.equal(host.cleanCanvasElement({ id: "n", kind: "note", data: { draftKind: "prd", markdown: big } }).error, undefined);
+    assert.match(host.cleanCanvasElement({ id: "n", kind: "note", data: { draftKind: "prd", markdown: "x".repeat(70000) } }).error, /64KB/);
     assert.match(host.cleanCanvasElement({ id: "p", kind: "prototype", data: { note: "x".repeat(70000) } }).error, /64KB/);
   });
 });
