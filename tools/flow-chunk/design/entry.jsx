@@ -769,30 +769,13 @@ export function DesignComponentNode(props) {
 
 function ArtboardRail({ title, width, requirement, requirementTitle, labels, ai, mode, changeMode, onEdit, refresh, back, exportMenu }) {
 	const device = width === "mobile" ? labels.mobile || "手机" : labels.desktop || "桌面";
-	const info = <div className="daw-board-meta">
-		<strong>{title}</strong>
-		<span>{ai ? "AI · " : ""}{labels.artboard || "画板"} · {device}</span>
-		{requirement && <><span>{labels.requirement || "关联需求"}{requirementTitle && " · " + requirementTitle}</span><code>{requirement}</code></>}
-	</div>;
-	const annotate = mode === "annotate" ? labels.stopAnnotate || "退出标注" : labels.annotate || "标注";
-	const edit = mode === "edit" ? labels.stopEdit || "退出直接改" : labels.editDirect || "直接改";
-	return <header data-design-head="1" className="daw-board-rail" data-device={width}>
-		<i className="daw-board-device" aria-hidden="true" />
-		<controls.BoardPopover triggerClass="daw-board-name" triggerContent={<span>{title}</span>} label={title} align="start">{() => info}</controls.BoardPopover>
-		<span className="daw-board-drag" />
-		{back && <controls.Button className="daw-board-back nodrag nopan" aria-label={labels.back || "返回上一画板"} title={labels.back || "返回上一画板"} onClick={back}>←</controls.Button>}
-		<controls.Button className="daw-board-quick nodrag nopan" aria-pressed={mode === "annotate"} onClick={() => changeMode("annotate")}>{annotate}</controls.Button>
-		<controls.BoardPopover triggerClass="daw-board-more" triggerContent="···" label={labels.more || "更多操作"} align="end">{close => {
-			const action = (label, run, pressed) => <controls.Button type="button" aria-pressed={pressed} className="daw-board-action" onClick={() => { close(); run(); }}>{label}</controls.Button>;
-			return <>{info}<div className="daw-board-actions">
-				{action(annotate, () => changeMode("annotate"), mode === "annotate")}
-				{action(edit, () => changeMode("edit"), mode === "edit")}
-				{onEdit && action(labels.sourceEdit || "编辑源码", onEdit)}
-				{action(labels.rerender || "重新渲染", refresh)}
-				{exportMenu}
-			</div></>;
-		}}</controls.BoardPopover>
-	</header>;
+	const annotate = { label: mode === "annotate" ? labels.stopAnnotate || "退出标注" : labels.annotate || "标注", run: () => changeMode("annotate"), pressed: mode === "annotate" };
+	const edit = { label: mode === "edit" ? labels.stopEdit || "退出直接改" : labels.editDirect || "直接改", run: () => changeMode("edit"), pressed: mode === "edit" };
+	return <controls.ArtifactRail title={title} kind={width} dragHandle moreLabel={labels.more || "更多操作"}
+		description={(ai ? "AI · " : "") + (labels.artboard || "画板") + " · " + device}
+		details={requirement && <><span>{labels.requirement || "关联需求"}{requirementTitle && " · " + requirementTitle}</span><code>{requirement}</code></>}
+		back={back && { label: labels.back || "返回上一画板", run: back }} quick={annotate}
+		actions={[annotate, edit, onEdit && { label: labels.sourceEdit || "编辑源码", run: onEdit }, { label: labels.rerender || "重新渲染", run: refresh }]} extra={exportMenu} />;
 }
 
 /** 画板节点：整页预览（宽度按 desktop / mobile）。 */
@@ -838,7 +821,7 @@ export function DesignArtboardNode(props) {
 		type: "button", className: "daw-wb-btn", "data-variant": "tool",
 		"aria-pressed": mode === key, onClick: (event) => { event.stopPropagation(); changeMode(key); }
 	}, label);
-	const rail = !props.review && controls.BoardPopover;
+	const rail = !props.review && controls.ArtifactRail;
 	const editSource = !linked && (props.data?.onEdit || data.onEdit);
 	const back = trail.length ? () => { setNavNote(""); setTrail(previous => previous.slice(0, -1)); } : null;
 	const exportMenu = React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels });
@@ -972,9 +955,9 @@ export function DesignChatPreview(props) {
 
 	const scale = Math.min(1, availableWidth / PAGE_WIDTH[board.width === "mobile" ? "mobile" : "desktop"]);
 	const content = React.createElement("div", { ref: viewport, style: { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden" } },
-		!props.fullscreen && !props.exportSlot ? React.createElement("div", { className: "daw-artifact-actions", style: { justifySelf: "end" } },
+		!props.fullscreen && !props.inlineRail && !props.exportSlot ? React.createElement("div", { className: "daw-artifact-actions", style: { justifySelf: "end" } },
 			React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels })) : null,
-		trail.length > 1 ? React.createElement(controls.Button, {
+		trail.length > 1 && (!props.inlineRail || props.fullscreen) ? React.createElement(controls.Button, {
 			type: "button", className: "daw-wb-btn", "data-variant": "ghost",
 			onClick: () => setTrail((previous) => previous.slice(0, -1))
 		}, props.backLabel || "返回上一屏") : null,
@@ -987,8 +970,18 @@ export function DesignChatPreview(props) {
 			}
 		})
 	);
+	const annotate = props.inlineRail && props.token && { label: t("canvas.design.annotate"), run: () => { setMarking(true); props.onOpenFullscreen(); } };
 	return React.createElement(React.Fragment, null,
-		React.createElement("div", { ref: inlineStage }),
+		props.inlineRail && <controls.ArtifactRail title={board.title || board.id} kind={board.width === "mobile" ? "mobile" : "desktop"}
+			description={[t("canvas.design.artboard"), t(board.width === "mobile" ? "canvas.boardRail.mobile" : "canvas.boardRail.desktop"), props.badge].filter(Boolean).join(" · ")}
+			details={board.requirementId && <span>{t("canvas.boardRail.requirement")} · {board.requirementId}</span>}
+			moreLabel={t("canvas.boardRail.more")} quick={annotate} back={trail.length > 1 && { label: props.backLabel, run: () => setTrail(previous => previous.slice(0, -1)) }}
+			actions={[annotate, { label: t("canvas.design.fullscreen"), run: props.onOpenFullscreen },
+				{ label: t("canvas.design.rerender"), run: () => setLocalRevision(value => value + 1) },
+				{ label: props.canvasLabel, run: () => props.onOpenCanvas(board.id) },
+				props.onHideHistory && { label: t("canvas.design.chatHideHistory"), run: props.onHideHistory }]}
+			extra={<DesignExport target={board.id} exportRef={exportRef} labels={props.exportLabels} />} />,
+		React.createElement("div", { ref: inlineStage, className: props.inlineRail ? "daw-board-preview" : undefined }),
 		createPortal(content, stage),
 		!props.fullscreen && props.exportSlot ? createPortal(React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels }), props.exportSlot) : null,
 		React.createElement("dialog", {

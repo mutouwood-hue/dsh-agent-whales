@@ -136,15 +136,15 @@ test("对话交付清单保留顺序，标识同一画板的旧快照，且只�
 	const board = { kind: "artboard", artboardId: "invoice", title: "费用发票", sourceMessageIds: ["m1"],
 		source: "export default function Board(){ return <main>旧稿</main> }" };
 	await write.execute(board, { agent, callId: "old" });
-	await write.execute({ ...board, artboardId: "alternative", title: "独立方案" }, { agent, callId: "alternative" });
+	await write.execute({ ...board, artboardId: "alternative", title: "独立方案", width: "mobile" }, { agent, callId: "alternative" });
 	await write.execute({ ...board, source: board.source.replace("旧稿", "新稿") }, { agent, callId: "new" });
 	const url = "/design/deliveries?sessionId=session-a&callId=old&callId=missing&callId=alternative&callId=new&callId=new";
 	assert.equal((await app.call("GET", url)).status, 403);
 	const list = (await app.call("GET", url, undefined, token)).body.data;
 	assert.deepEqual(list.items, [
-		{ callId: "old", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: true },
-		{ callId: "alternative", kind: "artboard", projectId, boardId: "alternative", title: "独立方案", superseded: false },
-		{ callId: "new", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", superseded: false }
+		{ callId: "old", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", width: "desktop", superseded: true },
+		{ callId: "alternative", kind: "artboard", projectId, boardId: "alternative", title: "独立方案", width: "mobile", superseded: false },
+		{ callId: "new", kind: "artboard", projectId, boardId: "invoice", title: "费用发票", width: "desktop", superseded: false }
 	]);
 	const other = await app.call("GET", url.replace("session-a", "session-b"), undefined, token);
 	assert.deepEqual(other.body.data.items, []);
