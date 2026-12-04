@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { analyzeDraftIntents, cleanHistoryFlow, deliveredDraftKinds } from "../lib/proactive.js";
 import * as plugin from "../lib/index.js";
-import { createMount, loadPlugin, walk } from "./harness.mjs";
+import { createMount, loadPlugin } from "./harness.mjs";
 
 const user = (seq, text) => ({ type: "user/message", seq, data: { source: { kind: "user" }, content: [{ type: "text", text }] } });
 const assistant = (seq, text) => ({ type: "assistant/message", seq, data: { message: { content: [{ type: "text", text }] } } });
@@ -347,8 +347,9 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		await app.act("open");
 		const original = await app.settled();
 		app.events.push(user(5, "产品需求：用户可以在详情页点击补交按钮，驳回后转人工。接口需要幂等和失败重试。"), assistant(6, "确认验收标准：重复提交只产生一单。界面提供补交成功和失败两种状态。"));
+		const prdText = ["## 规则", "重复提交只产生一单。".repeat(700), "## 审批路径", "```mermaid", "flowchart TD", "A --> B", "```"].join("\n");
 		app.reply({
-			prd: { title: "审批补交", markdown: "## 验收\n重复提交只产生一单。", sourceMessageIds: ["m5", "m999"] },
+			prd: { title: "审批补交", markdown: prdText, sourceMessageIds: ["m5", "m999"] },
 			technical: { title: "补交接口", markdown: "## 接口\n使用幂等键。", sourceMessageIds: ["m5", "m6"] },
 			design: { title: "补交详情", sourceMessageIds: ["m5"], source: "export default function Board(){return <main><h1>补交详情</h1><button>补交</button></main>}" }
 		});
@@ -368,7 +369,8 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		assert.match(writePrompt, /沿着一个关键执行路径/);
 		assert.doesNotMatch(writePrompt, /以第一次读文档|以第一次接手的工程师|expectedRevision/);
 		assert.deepEqual(prd.refs, ["m5"]);
-		assert.match(prd.markdown, /只产生一单/);
+		assert.equal(prd.markdown, prdText, "保存完整正文，包括超过旧草稿长度和普通便签容量的 Mermaid 图");
+		assert.match(writePrompt, /PRD 正文对应章节/);
 		const board = next.artifacts.find((artifact) => artifact.kind === "design");
 		const source = await app.request("/design/source?projectId=" + next.projectId + "&kind=artboard&id=" + board.id.slice(6), undefined, app.token);
 		assert.match(source.data.source, /补交详情/);
@@ -478,9 +480,6 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 	const browser = loadPlugin({ react: shim, fetch(url, options) {
 		requests.push([url, options]);
 		if (url.endsWith("/activity")) return { controlToken: "proof" };
-		if (url.endsWith("/proactive") && JSON.parse(options.body).action === "review") {
-			return { code: 200, data: { review: { artifactId: prd.id, signature: prd.signature, markdown: "补充失败后的提示文案。" } } };
-		}
 		if (url.includes("/proactive?sessionId=session-running")) return { code: 200, data: {
 			enabled: true, artifacts: [], projectId: "p2", pending: ["prd", "design"], openCanvas: true
 		} };
@@ -498,24 +497,15 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 	try {
 		const current = mount(dock, { sessionId: "session-history" });
 		await current.settle();
-		assert.match(JSON.stringify(current.tree), /会话草稿（2）/);
+		assert.doesNotMatch(JSON.stringify(current.tree), /data-whales-proactive|会话草稿/);
 		const opens = requests.filter(([url, options]) => url.endsWith("/proactive") && options.method === "POST");
 		assert.deepEqual(opens.map(([, options]) => JSON.parse(options.body)), [{ sessionId: "session-history", action: "open" }]);
 		assert.equal(opens[0][1].headers["x-whales-token"], "proof");
-		let reviewButton;
-		walk(current.tree, (node) => { if (node.type === "button" && node.props.children === "读者评审") reviewButton = node; });
-		assert.ok(reviewButton);
-		reviewButton.props.onClick();
-		await current.settle();
-		assert.match(JSON.stringify(current.tree), /补充失败后的提示文案/);
-		assert.deepEqual(JSON.parse(requests.find(([, options]) => options.body && JSON.parse(options.body).action === "review")[1].body),
-			{ sessionId: "session-history", action: "review", artifactId: prd.id, signature: prd.signature });
 		assert.deepEqual(opened, [], "historical analysis should not switch the right tab");
 
 		const running = mount(dock, { sessionId: "session-running" });
 		await running.settle();
-		assert.match(JSON.stringify(running.tree), /准备会话草稿/);
-		assert.match(JSON.stringify(running.tree), /PRD.*设计/);
+		assert.doesNotMatch(JSON.stringify(running.tree), /data-whales-proactive|会话草稿/);
 		assert.equal(opened.length, 1);
 		mount(dock, { sessionId: "session-history" });
 		const reopened = mount(dock, { sessionId: "session-running" });
@@ -581,6 +571,9 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		const repeated = await post(url, { ...input, action: "confirm", digest: preview.digest, expectedRevision: preview.revision });
 		assert.equal(repeated.version, 1);
 		const reqId = repeated.reqId;
+		const reopened = await post(url);
+		assert.deepEqual(reopened.bindings["session-a"], { reqId, version: 1 });
+		assert.equal(reopened.bindings["session-new"], undefined);
 		const actor = { id: "session-new", status: "running", session: { id: "session-new", events: [] }, followup: (message) => delivered.push(message.content[0].text) };
 		agents.set(actor.id, actor);
 		await post(project + "/members", { sessionId: actor.id });

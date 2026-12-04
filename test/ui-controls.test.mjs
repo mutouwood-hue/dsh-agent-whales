@@ -36,3 +36,28 @@ test("共享控件通过宿主 React 渲染选项、普通按钮和独立操作�
 		assert.ok(html.includes(value), value);
 	}
 });
+
+test("设计画板把名称和操作放在预览外的单行顶栏", t => {
+	try { buildRequire.resolve("react-dom/server"); } catch { return t.skip("需要 tools/flow-chunk 的构建依赖"); }
+	const React = buildRequire("react");
+	const { renderToStaticMarkup } = buildRequire("react-dom/server");
+	function loadChunk(name) {
+		let entry;
+		new Function("window", read("lib/" + name))({ __ModuleLoader__: { load: chunk => { entry = chunk; } } });
+		return entry.factory(buildRequire);
+	}
+	const design = loadChunk("client.design.js");
+	design.setWhalesControls(loadChunk("client.ui.js"));
+	for (const width of ["desktop", "mobile"]) {
+		const data = { original: { artboardId: "invoice", title: "发票上传", width }, projectId: "p1" };
+		const html = renderToStaticMarkup(React.createElement(design.DesignArtboardNode, { data }));
+		const header = html.match(/<header\b[^>]*>(.*?)<\/header>/s);
+		assert.ok(header);
+		assert.ok(header[0].includes('data-device="' + width + '"'));
+		assert.match(header[1], /aria-label="发票上传"/);
+		assert.match(header[1], /aria-label="更多操作"/);
+		assert.match(header[1], />标注<\/button>/);
+		assert.ok(html.indexOf('class="daw-board-preview') > header.index + header[0].length);
+		assert.ok(!html.includes("编辑源码"));
+	}
+});

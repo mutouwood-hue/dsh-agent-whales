@@ -194,8 +194,8 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
   plugin.apply(ctx);
 
   // DSH 右侧栏画布保留；画布内容内部侧栏由 narrow 模式去掉。
-  assert.deepEqual(injections, ["shell.overlay", "settings.section", "conversation.view", "main", "whales.canvas.session", "sidebar.right.pane.tab", "whales.sidebar.session", "conversation.chat.turnTail", "sidebar.panellist", "conversation.session.header.utilities", "conversation.input.dock"]);
-  assert.equal(registrations.length, 11);
+  assert.deepEqual(injections, ["shell.overlay", "settings.section", "main", "whales.canvas.session", "sidebar.right.pane.tab", "whales.sidebar.session", "conversation.chat.turnTail", "sidebar.panellist", "conversation.session.header.utilities", "conversation.input.dock"]);
+  assert.equal(registrations.length, 10);
   const canvasAction = registrations.find((entry) => entry.options.id === "whales-project-canvas");
   assert.equal(canvasAction.options.name, "conversation.session.header.utilities");
   const tail = registrations.find((entry) => entry.options.name === "conversation.chat.turnTail");
@@ -232,15 +232,9 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
     assert.equal(typeof entry.options.inject, "function");
     assert.equal(typeof entry.options.inject().leadIdOf, "function");
   }
-  // P0 画布：注册成与 Chat 并列的 view，且不影子官方渲染（不设 priority）
-  const canvasSeat = registrations[2];
-  assert.equal(canvasSeat.options.name, "conversation.view");
-  assert.equal(canvasSeat.options.id, "whales-canvas");
-  assert.equal(canvasSeat.options.priority, undefined, "不得影子官方 UI");
-  assert.ok(String(canvasSeat.options.label).length > 0);
-  assert.equal(typeof canvasSeat.component, "function");
+  assert.ok(!registrations.some((row) => row.options.name === "conversation.view"));
   // M6/P2：独立主面板只用我们自己的 key，绝不覆盖 conversation（PRD §45.4）
-  const workbenchSeat = registrations[3];
+  const workbenchSeat = registrations.find((row) => row.options.name === "main");
   assert.equal(workbenchSeat.options.name, "main");
   assert.equal(workbenchSeat.options.key, "whales-canvas");
   assert.equal(workbenchSeat.options.priority, undefined, "keyed 槽按 key 选择，不需要影子优先级");
@@ -254,7 +248,7 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
   assert.equal(typeof injected.retainSession, "function");
   assert.equal(typeof injected.createSession, "function");
   assert.equal(workbenchSeat.options.inject().retainSession, injected.retainSession, "retainSession 引用必须稳定（effect 依赖）");
-  const sessionSeat = registrations[4];
+  const sessionSeat = registrations.find((row) => row.options.name === "whales.canvas.session");
   assert.equal(sessionSeat.options.name, "whales.canvas.session");
   assert.equal(sessionSeat.options.key, undefined);
   assert.equal(typeof sessionSeat.component, "function");
@@ -2234,37 +2228,6 @@ test("任务命令路由 v2：信封、鉴权、五个 action、并发去重、�
   const u1Body = JSON.parse(u1Res.body);
   assert.equal(u1Body.code, 200, u1Res.body);
   assert.equal(u1Body.data.task.ownerName === undefined, true, "unassign 必须清空 owner");
-});
-test("画布视图：渲染任务/成员；缺数据时给空态而不是崩", () => {
-  const { plugin } = loadPlugin();
-  const { WhaleCanvasView } = plugin.__test;
-  assert.equal(typeof WhaleCanvasView, "function");
-
-  const full = render(WhaleCanvasView({
-    useSessions: (selector) => selector(listState()),
-    useSessionStatus: (selector) => selector(statusMap({ [LEAD]: true })),
-    leadIdOf: (id) => id,
-    t: (key, params) => (params ? key + ":" + params.members + "/" + params.tasks : key)
-  }));
-  assert.equal(findByClass(full, "daw-canvas").length, 1, "必须有画布根节点");
-  assert.equal(findByClass(full, "daw-canvas-head").length, 1);
-  const cards = findByClass(full, "daw-canvas-card");
-  assert.ok(cards.length >= 3, "任务与成员都要出卡片，实际 " + cards.length);
-  assert.ok(findByClass(full, "daw-canvas-foot").length === 1, "必须有只读提示");
-
-  // 没有团队投影时：空态文案，且不抛
-  const empty = render(WhaleCanvasView({
-    useSessions: (selector) => selector(listState({ projectionsBySession: {} })),
-    useSessionStatus: (selector) => selector(statusMap({ [LEAD]: false })),
-    leadIdOf: (id) => id,
-    t: (key) => key
-  }));
-  assert.equal(findByClass(empty, "daw-canvas-card").length, 0);
-  assert.equal(findByClass(empty, "daw-canvas-empty").length, 2, "任务与成员各一条空态");
-
-  // 槽位没给 hook 也不崩
-  const bare = render(WhaleCanvasView({ t: (key) => key }));
-  assert.equal(findByClass(bare, "daw-canvas").length, 1);
 });
 test("提案：校验 key 唯一 / 前置存在 / 无环 / 拓扑序稳定", async () => {
   const host = await import(pathToFileURL(join(pluginDir, "lib", "index.js")).href);

@@ -767,6 +767,34 @@ export function DesignComponentNode(props) {
 	);
 }
 
+function ArtboardRail({ title, width, requirement, requirementTitle, labels, ai, mode, changeMode, onEdit, refresh, back, exportMenu }) {
+	const device = width === "mobile" ? labels.mobile || "手机" : labels.desktop || "桌面";
+	const info = <div className="daw-board-meta">
+		<strong>{title}</strong>
+		<span>{ai ? "AI · " : ""}{labels.artboard || "画板"} · {device}</span>
+		{requirement && <><span>{labels.requirement || "关联需求"}{requirementTitle && " · " + requirementTitle}</span><code>{requirement}</code></>}
+	</div>;
+	const annotate = mode === "annotate" ? labels.stopAnnotate || "退出标注" : labels.annotate || "标注";
+	const edit = mode === "edit" ? labels.stopEdit || "退出直接改" : labels.editDirect || "直接改";
+	return <header data-design-head="1" className="daw-board-rail" data-device={width}>
+		<i className="daw-board-device" aria-hidden="true" />
+		<controls.BoardPopover triggerClass="daw-board-name" triggerContent={<span>{title}</span>} label={title} align="start">{() => info}</controls.BoardPopover>
+		<span className="daw-board-drag" />
+		{back && <controls.Button className="daw-board-back nodrag nopan" aria-label={labels.back || "返回上一画板"} title={labels.back || "返回上一画板"} onClick={back}>←</controls.Button>}
+		<controls.Button className="daw-board-quick nodrag nopan" aria-pressed={mode === "annotate"} onClick={() => changeMode("annotate")}>{annotate}</controls.Button>
+		<controls.BoardPopover triggerClass="daw-board-more" triggerContent="···" label={labels.more || "更多操作"} align="end">{close => {
+			const action = (label, run, pressed) => <controls.Button type="button" aria-pressed={pressed} className="daw-board-action" onClick={() => { close(); run(); }}>{label}</controls.Button>;
+			return <>{info}<div className="daw-board-actions">
+				{action(annotate, () => changeMode("annotate"), mode === "annotate")}
+				{action(edit, () => changeMode("edit"), mode === "edit")}
+				{onEdit && action(labels.sourceEdit || "编辑源码", onEdit)}
+				{action(labels.rerender || "重新渲染", refresh)}
+				{exportMenu}
+			</div></>;
+		}}</controls.BoardPopover>
+	</header>;
+}
+
 /** 画板节点：整页预览（宽度按 desktop / mobile）。 */
 export function DesignArtboardNode(props) {
 	const data = (props.data && props.data.original) || {};
@@ -803,15 +831,22 @@ export function DesignArtboardNode(props) {
 			setTrail((previous) => previous[previous.length - 1]?.id === target ? previous : [...previous, { id: target, meta: row.meta || {} }]);
 		}, () => { setNavNote("画板加载失败"); });
 	}, [current, currentData.links, projectId, token]);
-	function toggleMode(event, next) {
-		event.stopPropagation();
+	function changeMode(next) {
 		setMode((previous) => previous === next ? "view" : next);
 	}
 	const button = (label, key) => React.createElement(controls.Button, {
 		type: "button", className: "daw-wb-btn", "data-variant": "tool",
-		"aria-pressed": mode === key, onClick: (event) => toggleMode(event, key)
+		"aria-pressed": mode === key, onClick: (event) => { event.stopPropagation(); changeMode(key); }
 	}, label);
-	return React.createElement("div", { ref: frameBox.frame, style: frameBox.style, className: props.review ? undefined : "daw-artifact-frame", "data-editing": mode !== "view" || undefined },
+	const rail = !props.review && controls.BoardPopover;
+	const editSource = !linked && (props.data?.onEdit || data.onEdit);
+	const back = trail.length ? () => { setNavNote(""); setTrail(previous => previous.slice(0, -1)); } : null;
+	const exportMenu = React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels });
+	return React.createElement("div", { ref: frameBox.frame, style: rail ? { ...frameBox.style, background: "transparent", border: 0, overflow: "visible" } : frameBox.style,
+		className: props.review ? undefined : rail ? "daw-board-frame" : "daw-artifact-frame", "data-editing": mode !== "view" || undefined },
+		rail ? <ArtboardRail title={currentTitle} width={width} ai={props.data?.ai || currentData.updatedBy === "agent"} requirement={currentData.requirementId}
+			requirementTitle={props.data?.requirementTitles?.get(currentData.requirementId)} labels={labels} mode={mode} changeMode={changeMode}
+			onEdit={editSource} refresh={() => retryDesign(projectId, setRenderRevision)} back={back} exportMenu={exportMenu} /> :
 		React.createElement("div", {
 			style: { ...chrome.head, ...(props.review ? {} : { padding: "3px 8px", borderBottom: 0 }), cursor: props.review ? "default" : "grab", flexWrap: "var(--daw-frame-wrap, wrap)", whiteSpace: "normal", flexShrink: 0 },
 			"data-design-head": "1"
@@ -821,23 +856,19 @@ export function DesignArtboardNode(props) {
 			React.createElement("span", { style: chrome.muted }, width === "mobile" ? "手机" : "桌面"),
 			!props.review && data.requirementId ? React.createElement("span", { style: chrome.muted }, "· 需求 " + String(data.requirementId).slice(0, 12)) : null,
 			React.createElement("div", { className: "daw-artifact-actions" },
-				!linked && typeof data.onEdit === "function" ? React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, labels.edit || "编辑") : null,
+				typeof editSource === "function" ? React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); editSource(); }, className: "daw-wb-btn", "data-variant": "ghost" }, labels.edit || "编辑") : null,
 				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
-				React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels }),
+				exportMenu,
 				React.createElement("div", { className: "daw-wb-board-tools", role: "group", "aria-label": labels.toolGroup || "画板工具" },
 					button(mode === "annotate" ? "退出标注" : (labels.annotate || "标注"), "annotate"),
 					button(mode === "edit" ? "退出直接改" : (labels.editDirect || "直接改"), "edit")),
-				trail.length > 0 ? React.createElement(controls.Button, { type: "button", onClick: (event) => {
-					event.stopPropagation();
-					setNavNote("");
-					setTrail((previous) => previous.slice(0, -1));
-				}, className: "daw-wb-btn", "data-variant": "ghost", title: "回到上一个画板" }, "← 返回 (" + trail.length + ")") : null
+				back ? React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); back(); }, className: "daw-wb-btn", "data-variant": "ghost", title: "回到上一个画板" }, "← 返回 (" + trail.length + ")") : null
 			)
 		),
 		navNote ? React.createElement("div", { role: "status", style: { padding: "6px 10px", color: "var(--daw-warn, #b45309)", fontSize: 12 } }, navNote) : null,
 		React.createElement("div", {
 			ref: props.review ? viewport : undefined,
-			className: "nodrag nowheel",
+			className: rail ? "daw-board-preview nodrag nowheel" : "nodrag nowheel",
 			style: props.review ? { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden", background: "var(--daw-surface-muted, #f5f6f8)" } : { flex: 1, minHeight: 0, overflow: "auto" }
 		}, React.createElement(SandboxPreview, {
 			renderRevision, projectId, kind: "artboard", id: current, title: currentTitle, packId: props.data?.packId || currentData.packId || data.packId, token,
