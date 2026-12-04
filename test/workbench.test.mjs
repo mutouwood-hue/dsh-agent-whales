@@ -899,7 +899,7 @@ test("A1：可加入会话排除主对话与现有成员，坏数据当不能加
   assert.equal(wbAddableSessions(sessions, {}).length, 4);
 });
 
-test("A1：从画布工具栏打开或取消「添加 Agent」", async () => {
+test("A1：从画布工具栏打开或取消「合并对话」", async () => {
   // 这条曾经是源码 grep（断言 "setAddState(true)" 字面量）。改名就红，而且抓不到真 bug：
   // 2026-11-14 真机三连——addState 元组当值用（弹窗条件永不成立）、setAddState 未声明
   // （点击即抛 ReferenceError）、busyState 从没声明（点「加入」就抛）。
@@ -909,15 +909,24 @@ test("A1：从画布工具栏打开或取消「添加 Agent」", async () => {
   installDocumentStub();
   const api = loaded.plugin.__test;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (url) => {
+  const memberWrites = [];
+  globalThis.fetch = (url, init) => {
     const target = String(url).replace("/agent-whales/api", "");
     const ok = (data) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ code: 200, msg: "success", data }) });
-    if (target === "/projects") return ok([{ projectId: "p1", name: "画布", mainSessionId: "main", members: [{ sessionId: "s1", role: "member" }], links: [], brief: { goal: "g" } }]);
+    if (target === "/projects") return ok({ projects: [{ projectId: "other", name: "别的项目", mainSessionId: "occupied" }] });
+    if (target === "/projects/p1/members") {
+      memberWrites.push(JSON.parse(init.body));
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ code: 40401, msg: "session not found" }) });
+    }
     if (target === "/projects/p1") return ok({ project: { projectId: "p1", name: "画布", mainSessionId: "main", members: [{ sessionId: "s1", role: "member" }], links: [], brief: { goal: "g" } } });
     if (target === "/projects/p1/brief") return ok({ brief: { version: 1, goal: "g", decisions: [], constraints: [] } });
     if (target === "/projects/p1/mcp-links") return ok({ projectId: "p1", available: [], links: [], members: [{ sessionId: "s1" }], mainSessionId: "main" });
     if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: [] });
-    if (target === "/sessions") return ok({ source: "host", sessions: [{ sessionId: "s1", title: "Agent 甲", running: true }, { sessionId: "s2", title: "新人乙", running: false }] });
+    if (target === "/sessions") return ok({ source: "host", sessions: [{ sessionId: "s1", title: "Agent 甲", running: true }] });
+    if (target === "/sessions?include=history") return ok({ sessions: [
+      { sessionId: "s2", title: "历史乙", archived: true, live: false },
+      { sessionId: "occupied", title: "其他项目会话" }
+    ] });
     if (target === "/activity") return ok({ at: Date.now(), active: {} });
     if (target.startsWith("/canvas")) return ok({ rev: 1, nodes: [] });
     if (target.startsWith("/inbox")) return ok({ groups: [] });
@@ -956,16 +965,32 @@ test("A1：从画布工具栏打开或取消「添加 Agent」", async () => {
       if (!vars) return raw;
       return raw.replace(/\{(\w+)\}/g, (all, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : all));
     };
-    const view = await flowMount(mount, api, { t: t, projectId: "p1" }, loaded);
+    const view = await flowMount(mount, api, { t: t, projectId: "p1", sessionState: { byId: { "host-only": { title: "仅在宿主目录的会话" } } } }, loaded);
     const addNodes = [];
     collect(view.tree, addNodes, (n) => n.props["data-kind"] === "add");
     assert.equal(addNodes.length, 0);
     const addButtons = [];
-    collect(view.tree, addButtons, (n) => n.type === "button" && texts(n) === "＋ 添加 Agent");
+    collect(view.tree, addButtons, (n) => n.type === "button" && texts(n) === "合并对话");
     assert.equal(addButtons.length, 1);
     addButtons[0].props.onClick();
     view.rerender();
     assert.equal(modalsIn(view.tree).length, 1, "点完必须弹出加入弹窗");
+    assert.equal(modalsIn(view.tree)[0].props["aria-label"], "合并对话");
+    await view.settle(10);
+    view.rerender();
+    assert.match(texts(modalsIn(view.tree)[0]), /历史乙已归档/);
+    assert.match(texts(modalsIn(view.tree)[0]), /仅在宿主目录的会话/);
+    const unavailable = [];
+    collect(modalsIn(view.tree)[0], unavailable, (n) => n.type === "button" && texts(n) === "加入画布" && n.props.disabled);
+    assert.equal(unavailable.length, 1, "已在其他项目里的会话不可再次加入");
+    const choices = [];
+    collect(modalsIn(view.tree)[0], choices, (n) => n.type === "div" && n.props.className === "daw-wb-todo");
+    const join = [];
+    collect(choices.find((node) => texts(node).includes("历史乙")), join, (n) => n.type === "button");
+    await join[0].props.onClick();
+    view.rerender();
+    assert.deepEqual(memberWrites, [{ sessionId: "s2" }]);
+    assert.match(texts(modalsIn(view.tree)[0]), /加入失败：session not found/, "业务失败不能把弹窗关掉");
     const allButtons = [];
     collect(view.tree, allButtons, (n) => n.type === "button");
     const cancel = allButtons.filter((b) => texts(b) === "取消")[0];

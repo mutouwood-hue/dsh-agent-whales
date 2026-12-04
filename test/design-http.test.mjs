@@ -33,7 +33,7 @@ async function boot(workspacePath, sessionEvents) {
 			};
 			if (name === "sessionPersistence") return { stat: () => undefined };
 		// 消息证据：whales_design_write 要求 sourceMessageIds 能在会话日志里核对到（与 prototype_draw 同口径）
-			if (name === "sessionQuery") return { readSession: async () => ({ events: sessionEvents }) };
+			if (name === "sessionQuery") return { readSession: async (id) => ({ events: typeof sessionEvents === "function" ? await sessionEvents(id) : sessionEvents }) };
 			if (name === "workspaceRegistry") return { list: () => [{ path: workspacePath, sessionIds: ["session-a"] }] };
 			if (name === "tools") return { register: (tool) => { tools[tool.name] = tool; return () => {}; }, schemas: () => [] };
 			return undefined;
@@ -259,6 +259,72 @@ test("画布文档预览核对会话引用，只读取工作区内的 UTF-8 文�
 		assert.match((await preview("big.md")).msg, /256 KB/);
 	} finally { rmSync(outside, { recursive: true, force: true }); }
 }, [{ type: "tool/call", seq: 1, data: { name: "read_file", arguments: { paths: ["rules.md", "details.txt", "escape.md", "big.md"] } } }]));
+
+test("预览输入文档只核对选中的来源会话，并说明工作区外的技能路径", () => {
+	const queried = [];
+	return withApp(async ({ app, token, projectId, dir }) => {
+		writeFileSync(join(dir, "input.md"), "# 正文");
+		const base = "/projects/" + projectId;
+		assert.equal((await app.call("POST", base + "/members", { sessionId: "session-b" }, token)).body.code, 200);
+		const preview = (key) => app.call("GET", base + "/references/preview?sessionId=session-a&key=" + encodeURIComponent(key), undefined, token);
+		assert.equal((await preview("input.md")).body.data.content, "# 正文");
+		assert.match((await preview("../.agents/skills/svg.md")).body.msg, /工作区/);
+		assert.deepEqual(queried, ["session-a"]);
+	}, (id) => {
+		queried.push(id);
+		return [{ type: "tool/call", seq: 1, data: { name: "read", arguments: { paths: ["input.md", "../.agents/skills/svg.md"] } } }];
+	});
+});
+
+test("画布从现有会话日志补齐已落盘的文档交付，包括脚本生成的 DOCX", () => {
+	const doc = "IT管理团队团建活动方案_正大乐城博纳仕.docx";
+	const text = (value) => [{ type: "text", text: value }];
+	const shell = (seq, callId) => ({ type: "tool/call", seq, data: { name: "pwsh", callId, arguments: { command: "python create_team_building.py" } } });
+	const result = (seq, callId, value, isError = false) => ({ type: "tool/result", seq, data: { message: { toolCallId: callId, isError, content: text(value) } } });
+	const events = [
+		{ type: "tool/call", seq: 1, data: { name: "read", arguments: { file_path: "方案.pdf" } } },
+		shell(2, "generated"), result(3, "generated", "Saved to: [导出的报告](<output/团队 报告.pdf>)"),
+		shell(4, "failed"), result(5, "failed", "Saved to: 旧文件.docx", true),
+		{ type: "assistant/message", seq: 6, data: { message: { content: text([
+			"文档已保存为： `" + doc + "`",
+			"**文件已保存到：** `方案.pdf`",
+			"文件已生成：`不存在.docx`",
+			"文件已生成：`外部.docx`",
+			"文件已生成：`目录.docx`",
+			"以上参考了 `提到但未交付.docx`。"
+		].join("\n")) } } },
+		{ type: "user/message", seq: 7, data: { source: { kind: "user" }, content: text("文档在哪里！") } }
+	];
+	return withApp(async ({ app, token, projectId, dir }) => {
+		const outside = mkdtempSync(join(tmpdir(), "aw-delivery-outside-"));
+		try {
+			mkdirSync(join(dir, "output"));
+			mkdirSync(join(dir, "目录.docx"));
+			for (const path of [doc, "方案.pdf", "旧文件.docx", "提到但未交付.docx", "output/团队 报告.pdf"]) writeFileSync(join(dir, path), "fixture");
+			const outsideFile = join(outside, "private.docx");
+			writeFileSync(outsideFile, "outside");
+			symlinkSync(outsideFile, join(dir, "外部.docx"), "file");
+			const { body } = await app.call("GET", "/projects/" + projectId + "/references");
+			assert.equal(body.code, 200, JSON.stringify(body));
+			assert.deepEqual(body.data.files.map((file) => file.path.split("/").at(-1)).sort(), [doc, "团队 报告.pdf", "方案.pdf"].sort());
+			for (const file of body.data.files) assert.equal(file.sessions["session-a"].delivered, true);
+			const referenced = body.data.files.find((file) => file.key === "方案.pdf");
+			assert.equal(referenced.sessions["session-a"].read, 1);
+			assert.equal(referenced.sessions["session-a"].write, 0);
+			const output = body.data.files.find((file) => file.path.endsWith(doc));
+			const download = (key) => "/projects/" + projectId + "/references/download?sessionId=session-a&key=" + encodeURIComponent(key);
+			assert.equal((await app.call("GET", download(output.key))).status, 403);
+			const response = await fetch(app.base + download(output.key), { headers: { "x-whales-token": token } });
+			assert.equal(response.headers.get("content-disposition"), "attachment; filename*=UTF-8''" + encodeURIComponent(doc));
+			assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+			assert.equal(await response.text(), "fixture");
+			rmSync(join(dir, doc));
+			symlinkSync(outsideFile, join(dir, doc), "file");
+			assert.match((await app.call("GET", download(output.key), undefined, token)).body.msg, /工作区/);
+			assert.equal((await app.call("GET", download("提到但未交付.docx"), undefined, token)).body.code, 40401);
+		} finally { rmSync(outside, { recursive: true, force: true }); }
+	}, events);
+});
 
 test("PRD 的 Markdown、工作区文件与 Notion 来源共用需求，旧回复保留已发布版本", () => withApp(async ({ app, token, projectId, dir }) => {
 	const tool = app.tools.whales_requirement;

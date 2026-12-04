@@ -1150,7 +1150,7 @@ node tools/build-manifest.mjs --check
 
 1. Web 侧边栏 →「插件」（Plugins）→ 安装 bundle；
 2. 填安装说明符（三种都行）：
-   - `github:mutouwood-hue/dsh-agent-whales`（推荐，直接从仓库装）
+   - `github:mutouwood-hue/dsh-agent-whales#v0.26.9`（推荐，直接从仓库装）
    - `.tgz` 安装包的绝对路径（自己打包：`npm run pack:dist`，产物落在 `dist/`）
    - 本目录的绝对路径（本地开发时）
 3. 浏览器半边改动只需 `Ctrl+R` 刷新页面；**宿主半边（提示策略、活动接口）必须重启 App**。
@@ -1158,7 +1158,7 @@ node tools/build-manifest.mjs --check
 **命令行管理的 profile（如 `web`）**：
 
 ```powershell
-dsh plugin --profile web add github:mutouwood-hue/dsh-agent-whales
+dsh plugin --profile web add github:mutouwood-hue/dsh-agent-whales#v0.26.9
 # 或本地目录： dsh plugin --profile web add D:/干活/dsh-agent-whales
 ```
 
@@ -1230,10 +1230,10 @@ tool-agent-team (@deepseek-ai/dsh-experimental-tool-agent-team): pending (waitin
 
 **方式一 · 直接从 GitHub 装（推荐）**
 
-让对方在插件页填 `github:mutouwood-hue/dsh-agent-whales`，或命令行：
+让对方在插件页填 `github:mutouwood-hue/dsh-agent-whales#v0.26.9`，或命令行：
 
 ```powershell
-dsh plugin --profile web add github:mutouwood-hue/dsh-agent-whales
+dsh plugin --profile web add github:mutouwood-hue/dsh-agent-whales#v0.26.9
 ```
 
 **方式二 · 离线给安装包**

@@ -2212,6 +2212,10 @@ describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
     assert.equal(groups.proposals.items[0].kind, "proposal");
     assert.equal(groups.proposals.items[0].proposalId, pending.proposalId);
     assert.equal(groups.proposals.items[0].subject, "提案二", "subject 取首个 item 的 title");
+    const openProposal = (id, project = projectId) => h.call("GET", "/agent-whales/api/proposals?" + new URLSearchParams({ projectId: project, proposalId: id }));
+    assert.equal((await openProposal(pending.proposalId)).body.data.proposal.items[0].title, "提案二");
+    assert.equal((await openProposal(locked.proposalId)).body.data.proposal, null, "旧待办不应打开新版提案");
+    assert.equal((await openProposal(pending.proposalId, "proj-ghost")).body.data.proposal, null, "不可跨项目打开提案");
     assert.equal(groups.worker.items.length, 1);
     assert.equal(groups.worker.items[0].taskId, askedId);
     assert.equal(groups.worker.items[0].report.status, "human_action");
@@ -2247,6 +2251,33 @@ describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
 });
 
 describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
+  test("合并对话可以列出并加入只在持久化目录里的历史会话", async () => {
+    const archive = { header: { id: "session-detached", title: "预算沟通" } };
+    let listCalls = 0;
+    const h = m6Harness({ sessionPersistence: {
+      list: async () => {
+        listCalls += 1;
+        return [archive, { header: { id: "session-a", title: "过时的标题" } }];
+      },
+      stat: async (id) => id === archive.header.id ? archive : undefined
+    } });
+    const projectId = await createProject(h);
+    const active = await h.call("GET", "/agent-whales/api/sessions");
+    assert.ok(!active.body.data.sessions.some((session) => session.sessionId === archive.header.id));
+    assert.equal(listCalls, 0);
+    const result = await h.call("GET", "/agent-whales/api/sessions?include=history");
+    const sessions = result.body.data.sessions;
+    assert.equal(listCalls, 1);
+    assert.deepEqual(sessions.find((session) => session.sessionId === archive.header.id), {
+      sessionId: archive.header.id, title: "预算沟通", running: false, live: false, archived: true
+    });
+    assert.deepEqual(sessions.filter((session) => session.sessionId === "session-a").map((session) => session.title), ["主线会话"]);
+    const joined = await h.call("POST", `/agent-whales/api/projects/${projectId}/members`, { sessionId: archive.header.id });
+    assert.ok(joined.body.data.project.members.some((member) => member.sessionId === archive.header.id));
+    const reopened = await h.call("GET", `/agent-whales/api/projects/${projectId}/agents`);
+    assert.ok(reopened.body.data.sessions.some((session) => session.sessionId === archive.header.id && session.title === "预算沟通" && !session.live));
+  });
+
   test("live/running/archived/parentSessionId、live 优先排序、上限、服务缺失给空数组", async () => {
     const h = await m6Harness();
     const sessions = await h.call("GET", "/agent-whales/api/sessions");
@@ -3891,6 +3922,7 @@ describe("v2.2 波次 4：文件 / 外部引用", () => {
     assert.equal(byKey["d:/repo/ui.tsx"].sessions["session-b"].write, 1);
     assert.ok(byKey["d:/repo/out.zip"], "report 产物要成为文件节点：" + Object.keys(byKey).join(","));
     assert.equal(byKey["d:/repo/out.zip"].sessions["session-b"].write, 1, "report 产物记为 owner 改过");
+	assert.equal(byKey["d:/repo/out.zip"].sessions["session-b"].delivered, true, "完成回报的产物进入交付区");
     assert.deepEqual(res.body.data.links.map((link) => [link.url, link.kind, link.sessions]), [["https://app.notion.com/p/prd", "notion", ["session-a"]]]);
     const post = await h.call("POST", `/agent-whales/api/projects/${projectId}/references`, {});
     assert.equal(post.status, 405);

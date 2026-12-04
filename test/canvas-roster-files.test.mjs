@@ -45,6 +45,20 @@ test("收起文件盒只占标题高度，下面的文档和外部链接随即�
   assert.equal(collapsed.edges.find((edge) => edge.a === "files:code").reason, "file-read");
 });
 
+test("交付区按交付时间排序，曾作为输入的文档保留左侧引用", () => {
+  const { wbReferenceNodes } = loadPlugin().plugin.__test;
+  const graph = wbReferenceNodes({ files: [
+    file("方案.docx", 99, { main: { read: 1, write: 1, delivered: true, deliveredAt: 10, at: 99 } }),
+    file("新报告.pdf", 11, { child: { delivered: true, deliveredAt: 11 } }),
+    file("生成脚本.py", 12, { main: { write: 1 } })
+  ], links: [{ url: "https://example.com/result", sessions: ["main"], inputSessions: [], deliveries: { main: 12 } }] }, ["main", "child"]);
+  const group = graph.nodes.find((node) => node.id === "files:deliveries");
+  assert.deepEqual(group.tray.map((node) => node.title), ["example.com/result", "新报告.pdf", "方案.docx"]);
+  assert.deepEqual(graph.nodes.filter((node) => node.kind === "file").map((node) => node.title), ["生成脚本.py", "方案.docx"]);
+  assert.equal(graph.edges.find((edge) => edge.a === "file:方案.docx").reason, "file-read");
+  assert.equal(graph.edges.filter((edge) => edge.a === group.id && edge.reason === "file-delivered").length, 2);
+});
+
 test("文件盒本地搜索支持路径和主题词，切换筛选和选择文件使用同一份引用", () => {
   const { shim, mount } = createMount({ effects: true });
   const { wbReferenceNodes, wbSearchReferences, WbFileTray } = loadPlugin({ react: shim }).plugin.__test;
@@ -87,10 +101,65 @@ test("画布节点合并实时子 agent，不重复登记成员，并保留运�
   assert.equal(JSON.stringify(project), before);
 });
 
+test("输入文档预览超时后结束加载，用户可以重试并读取原文", async () => {
+  installDocumentStub();
+  const { shim, mount } = createMount({ effects: true });
+  const requests = [];
+  const loaded = flowLoadPlugin(shim, { fetch(url, init) {
+    const path = url.replace("/agent-whales/api", "");
+    if (path === "/activity") return { controlToken: "preview-token", active: {} };
+    if (path === "/projects/p1") return ok({ project: { projectId: "p1", mainSessionId: "main", members: [] } });
+    if (path === "/projects/p1/references") return ok({ files: [file("说明.md", 1)] });
+    if (path.startsWith("/projects/p1/references/preview?")) {
+      requests.push(init);
+      return requests.length === 1 ? new Promise(() => {}) : ok({ format: "markdown", content: "# 输入文档预览正文" });
+    }
+    return ok({});
+  } });
+  const api = loaded.plugin.__test;
+  const realTimeout = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const timer = Symbol("preview deadline");
+  let expire;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 12000) { expire = fn; return timer; }
+    return realTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = (handle) => { if (handle !== timer) realClear(handle); };
+  try {
+    const view = await flowMount(mount, api, { projectId: "p1" }, loaded);
+    view.flow().nodes.find((node) => node.id === "file:说明.md").data.el.props.onClick({ stopPropagation() {} });
+    await view.settle();
+    assert.equal(requests[0].headers["x-whales-token"], "preview-token");
+    expire();
+    await view.settle();
+    assert.equal(requests[0].signal.aborted, true);
+    let retry;
+    let failed = false;
+    walk(view.tree, (node) => {
+      if (node.props?.children === "读取超时，请重试。") failed = true;
+      if (node.type === "button" && node.props?.children === "重新读取") retry = node.props.onClick;
+    });
+    assert.ok(failed && retry);
+    retry();
+    await view.settle();
+    let content = false;
+    walk(view.tree, (node) => { if (typeof node.props?.children === "string" && node.props.children.includes("输入文档预览正文")) content = true; });
+    assert.equal(requests.length, 2);
+    assert.ok(content);
+  } finally {
+    mount(() => null, {});
+    api.wbCache.reset();
+    globalThis.setTimeout = realTimeout;
+    globalThis.clearTimeout = realClear;
+  }
+});
+
 test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow 已测量位置", async () => {
   installDocumentStub();
   const { shim, mount } = createMount({ effects: true });
   let roster = [{ sessionId: "main", title: "主线", live: true }];
+  let deliveredFiles = [];
   const opened = [], calls = [];
   const loaded = flowLoadPlugin(shim, { fetch: (url, init) => {
     const path = url.replace("/agent-whales/api", ""); calls.push({ path, init });
@@ -98,7 +167,7 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     if (path === "/sessions") return ok({ sessions: [{ sessionId: "main", live: true }] });
     if (path === "/projects/p1/agents") return ok({ sessions: roster });
     if (path === "/activity") return { active: { main: { tool: "pwsh" }, child: { tool: "read" } } };
-    if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1, { child: { read: 1 }, main: { read: 1 } })], artifacts: [
+    if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1, { child: { read: 1 }, main: { read: 1 } }), ...deliveredFiles], artifacts: [
       { sessionId: "child", id: "prd:draft", action: "read", version: 2 },
       { sessionId: "child", id: "prd:draft", action: "basis", version: 2 },
       { sessionId: "grand", id: "prd:draft", action: "create" }
@@ -120,6 +189,26 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     };
     const view = await flowMount(mount, api, { projectId: "p1", sessionState, onOpenSession: (...args) => opened.push(args) }, loaded);
     assert.ok(!view.flow().nodes.some((node) => node.id === "child"));
+    deliveredFiles = [file("团建活动方案.docx", 120, { main: { delivered: true } })];
+    for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();
+    await view.settle(10);
+    const delivered = () => view.flow().nodes.find((node) => node.id === "files:deliveries");
+    const composer = () => view.flow().nodes.find((node) => node.id === "main");
+    assert.ok(delivered().position.x > composer().position.x + composer().data.w);
+    assert.equal(delivered().data.el.props.children[1].props.children.props.files[0].path, "C:/project/团建活动方案.docx");
+    assert.ok(!view.flow().nodes.some((node) => node.id === "file:团建活动方案.docx"));
+    const deliveryEdge = view.flow().edges.find((edge) => edge.target === delivered().id);
+    assert.deepEqual([deliveryEdge.source, deliveryEdge.label], ["main", "已交付"]);
+    let jump;
+    walk(composer().data.el, (element) => { if (element.props?.className?.includes("daw-wb-deliveries-jump")) jump = element; });
+    assert.equal(jump.props.children, "交付物 · 1");
+    delivered().data.el.props.children[0].props.onClick({ stopPropagation() {} });
+    await view.settle();
+    assert.equal(delivered().data.el.props.children[1].props.hidden, true);
+    jump.props.onClick({ stopPropagation() {} });
+    await view.settle();
+    assert.equal(delivered().data.el.props.children[1].props.hidden, false);
+    assert.ok(view.flow().nodes.some((node) => node.id === "files:documents"));
     roster = [...roster, { sessionId: "child", title: "子代理", parentSessionId: "main", running: true, live: true,
       progress: { operations: 3, todos: [{ status: "pending", content: "等客户端投影补齐" }] } },
     { sessionId: "grand", title: "孙代理", parentSessionId: "child", running: true, live: true,
