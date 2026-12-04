@@ -354,6 +354,11 @@ test("PRD 的 Markdown、工作区文件与 Notion 来源共用需求，旧回�
 	const fromFile = await tool.execute({ action: "update", reqId: id, expectedRevision: created.requirement.revision,
 		prd: { file } }, { agent, callId: "prd-v2" });
 	assert.equal(fromFile.requirement.prdRevision, 2);
+	const manifest = await app.call("GET", "/design/deliveries?sessionId=session-a&callId=prd-v1&callId=prd-v2", undefined, token);
+	assert.deepEqual(manifest.body.data.items, [
+		{ callId: "prd-v1", kind: "prd", projectId, reqId: id, version: 1 },
+		{ callId: "prd-v2", kind: "prd", projectId, reqId: id, version: 2 }
+	]);
 	assert.equal(fromFile.requirement.prd.file, "recap.md");
 	writeFileSync(file, "# 文件已更改\n刷新后读取");
 	const refreshed = (await app.call("PATCH", base + "/" + id, {

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { analyzeDraftIntents, cleanHistoryFlow, deliveredDraftKinds } from "../lib/proactive.js";
 import * as plugin from "../lib/index.js";
-import { createMount, loadPlugin, walk } from "./harness.mjs";
+import { createMount, loadPlugin } from "./harness.mjs";
 
 const user = (seq, text) => ({ type: "user/message", seq, data: { source: { kind: "user" }, content: [{ type: "text", text }] } });
 const assistant = (seq, text) => ({ type: "assistant/message", seq, data: { message: { content: [{ type: "text", text }] } } });
@@ -478,9 +478,6 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 	const browser = loadPlugin({ react: shim, fetch(url, options) {
 		requests.push([url, options]);
 		if (url.endsWith("/activity")) return { controlToken: "proof" };
-		if (url.endsWith("/proactive") && JSON.parse(options.body).action === "review") {
-			return { code: 200, data: { review: { artifactId: prd.id, signature: prd.signature, markdown: "补充失败后的提示文案。" } } };
-		}
 		if (url.includes("/proactive?sessionId=session-running")) return { code: 200, data: {
 			enabled: true, artifacts: [], projectId: "p2", pending: ["prd", "design"], openCanvas: true
 		} };
@@ -498,24 +495,15 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 	try {
 		const current = mount(dock, { sessionId: "session-history" });
 		await current.settle();
-		assert.match(JSON.stringify(current.tree), /会话草稿（2）/);
+		assert.doesNotMatch(JSON.stringify(current.tree), /data-whales-proactive|会话草稿/);
 		const opens = requests.filter(([url, options]) => url.endsWith("/proactive") && options.method === "POST");
 		assert.deepEqual(opens.map(([, options]) => JSON.parse(options.body)), [{ sessionId: "session-history", action: "open" }]);
 		assert.equal(opens[0][1].headers["x-whales-token"], "proof");
-		let reviewButton;
-		walk(current.tree, (node) => { if (node.type === "button" && node.props.children === "读者评审") reviewButton = node; });
-		assert.ok(reviewButton);
-		reviewButton.props.onClick();
-		await current.settle();
-		assert.match(JSON.stringify(current.tree), /补充失败后的提示文案/);
-		assert.deepEqual(JSON.parse(requests.find(([, options]) => options.body && JSON.parse(options.body).action === "review")[1].body),
-			{ sessionId: "session-history", action: "review", artifactId: prd.id, signature: prd.signature });
 		assert.deepEqual(opened, [], "historical analysis should not switch the right tab");
 
 		const running = mount(dock, { sessionId: "session-running" });
 		await running.settle();
-		assert.match(JSON.stringify(running.tree), /准备会话草稿/);
-		assert.match(JSON.stringify(running.tree), /PRD.*设计/);
+		assert.doesNotMatch(JSON.stringify(running.tree), /data-whales-proactive|会话草稿/);
 		assert.equal(opened.length, 1);
 		mount(dock, { sessionId: "session-history" });
 		const reopened = mount(dock, { sessionId: "session-running" });
