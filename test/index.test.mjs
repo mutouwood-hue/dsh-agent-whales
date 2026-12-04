@@ -2251,6 +2251,35 @@ describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
 });
 
 describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
+  test("跨项目画布引用保留归属，主对话可读离线正文与轨迹，移除即撤销", async () => {
+    const events = [{ type: "user/message", seq: 1, data: { role: "user", content: [{ type: "text", text: "核对合同编号" }] } }];
+    const h = m6Harness({ sessionQuery: { readSession: async () => ({ events }) } });
+    const destination = await createProject(h);
+    const source = (await h.call("POST", "/agent-whales/api/projects", { name: "来源项目", mainSessionId: "session-old" })).body.data.project;
+    const path = "/agent-whales/api/projects/" + destination;
+    const target = { sessionId: "session-old" };
+    const ref = { ...target, sourceProjectId: source.projectId, title: "台账说明" };
+    const caller = { agent: { id: "session-a" } };
+    const read = (args = target, who = caller) => h.tools.whales_visit_read.execute(args, who);
+    await assert.rejects(() => read(), /40704/);
+    assert.equal((await h.raw("POST", path + "/conversation-references", {}, ref)).status, 403);
+    assert.equal((await h.call("POST", path + "/conversation-references", { ...ref, sourceProjectId: "obsolete" })).body.code, 40701);
+    await Promise.all([1, 2].map(() => h.call("POST", path + "/conversation-references", ref)));
+    const saved = (await h.call("GET", path)).body.data.project;
+    assert.deepEqual(saved.conversationRefs, [ref]);
+    assert.ok(!saved.members.some(member => member.sessionId === target.sessionId));
+    assert.deepEqual((await h.call("GET", "/agent-whales/api/projects/" + source.projectId)).body.data.project, source);
+    assert.deepEqual((await h.tools.whales_brief_read.execute({}, caller)).conversationRefs, [ref]);
+    assert.equal((await read()).messages[0].text, "核对合同编号");
+    assert.equal((await read({ ...target, trace: true })).sessionId, target.sessionId);
+    await h.call("POST", path + "/members", { sessionId: "session-worker" });
+    await assert.rejects(() => read(target, { agent: { id: "session-worker" } }), /40704/);
+    await assert.rejects(() => read({ sessionId: "session-a" }, { agent: { id: "session-old" } }), /40704/);
+    await assert.rejects(() => h.tools.whales_visit_send.execute({ ...target, message: "test" }, caller), /40704/);
+    await h.call("DELETE", path + "/conversation-references", target);
+    await assert.rejects(() => read(), /40704/);
+  });
+
   test("历史目录使用宿主缓存的最新对话标题", async () => {
     const header = { id: "session-renamed", title: "旧标题" };
     const h = m6Harness({

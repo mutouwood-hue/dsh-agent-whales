@@ -990,9 +990,9 @@ test("A1：从画布工具栏打开或取消「合并对话」", async () => {
     view.rerender();
     assert.match(texts(modalsIn(view.tree)[0]), /从日志找回的标题/);
     assert.doesNotMatch(texts(modalsIn(view.tree)[0]), /host-only|cold/);
-    const unavailable = [];
-    collect(modalsIn(view.tree)[0], unavailable, (n) => n.type === "button" && texts(n) === "加入画布" && n.props.disabled);
-    assert.equal(unavailable.length, 1, "已在其他项目里的会话不可再次加入");
+    const references = [];
+    collect(modalsIn(view.tree)[0], references, (n) => n.type === "button" && texts(n) === "引用到画布" && !n.props.disabled);
+    assert.equal(references.length, 1, "其他项目的对话必须提供可点击的引用入口");
     const search = (value) => {
       const fields = [];
       collect(modalsIn(view.tree)[0], fields, (node) => node.type === "input" && node.props.type === "search");
