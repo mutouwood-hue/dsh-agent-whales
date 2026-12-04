@@ -608,3 +608,39 @@ test("打开画布优先取景设计图和流程图，节点晚到后保留视�
   assert.equal(viewports[1].zoom, 1);
   assert.equal(viewports[1].x + board.x, (1200 - board.w) / 2, "直接打开时把目标图单独居中");
 });
+
+test("关联对话在主卡上方分支排布，按实际互发、只读和父子关系显示连线", () => {
+  const { wbCanvasNodes, wbConversationLinks, wbCanvasEdges, wbFlowEdges, wbFlowItems } = api();
+  const project = { mainSessionId: "main", members: [{ sessionId: "main" }, { sessionId: "worker", parentSessionId: "main" }],
+    conversationRefs: [
+      { sessionId: "a", relaySessionIds: ["main", "b", "worker"] },
+      { sessionId: "b", relaySessionIds: ["a", "worker"], mainRead: false },
+      { sessionId: "c" }
+    ] };
+  const directory = [{ sessionId: "child1", parentSessionId: "a" }, { sessionId: "child2", parentSessionId: "a" },
+    { sessionId: "other", parentSessionId: "outside" }];
+  const nodes = wbCanvasNodes(project, [], directory, []);
+  const byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+  const ref = id => "conversation-ref:" + id;
+  const child = id => "referenced-agent:" + id;
+  const [a,b,c] = ["a","b","c"].map(id => byId[ref(id)]);
+  const [first, second] = ["child1","child2"].map(id => byId[child(id)]);
+  assert.ok(a.y + a.h < byId.main.y && a.y === b.y && b.y === c.y);
+  assert.ok(a.x + a.w < b.x && b.x + b.w < c.x);
+  assert.ok(first.y + first.h < a.y && first.x + first.w < second.x);
+  assert.equal(byId[child("other")], undefined);
+  const flow = wbFlowEdges(wbCanvasEdges(nodes, wbConversationLinks(project, nodes)), nodes, []);
+  const edge = (from,to) => flow.find(e => e.source === from && e.target === to);
+  assert.equal(flow.length, 7);
+  assert.equal(edge("main",ref("a")).label, "可互发");
+  assert.equal(edge("worker",ref("b")).label, "可互发");
+  assert.equal(edge(ref("a"),ref("b")).label, "可互发");
+  assert.equal(edge("main",ref("c")).label, "可读取");
+  assert.equal(edge("main",ref("b")), undefined);
+  assert.equal(edge(ref("a"),child("child1")).data.kind, "subagent");
+  assert.ok(flow.every(e => e.data.pick === null && e.selectable === false));
+  assert.ok(wbFlowItems({ nodes }).filter(i => i.kind === "conversation-ref" || i.kind === "referenced-agent")
+    .every(i => i.handles !== false && i.canConnect === false));
+  const moved = wbCanvasNodes(project, [], directory, [], { positionOf: id => id === ref("a") ? { x: 1000, y: -500 } : undefined });
+  assert.ok(moved.find(n => n.id === first.id).y + first.h < -500, "follow saved parent position");
+});
