@@ -33,7 +33,22 @@ function Preview({board,onNavigate,revision,onRetry,full,onClose}) {
 }
 function BoardNode({id,data,selected}) {
  const [revision,setRevision]=useState(0),[full,setFull]=useState(false);const retry=useCallback(()=>setRevision(v=>v+1),[]),close=useCallback(()=>setFull(false),[]);
- return <div className="board"><NodeResizer minWidth={280} minHeight={240} maxWidth={1800} maxHeight={1800} isVisible={selected} onResizeEnd={(_,p)=>data.onResize(id,p.width,p.height)}/><Handle type="target" position={Position.Left}/><div className="board-head"><div className="board-title">{data.board.title}</div><span>{data.board.width==='mobile'?'手机':'桌面'}</span><button className="nodrag" onClick={retry}>重新渲染</button><button className="nodrag" onClick={()=>setFull(true)}>全屏</button></div><Preview board={data.board} onNavigate={data.onNavigate} revision={revision} onRetry={retry} full={full} onClose={close}/><Handle type="source" position={Position.Right}/></div>;
+ const shell = useRef(null);
+ const [opened, setOpened] = useState(!data.deferPreview || typeof IntersectionObserver !== 'function');
+ useEffect(() => {
+   if (opened) return;
+   if (!data.deferPreview || selected || full || revision > 0) { setOpened(true); return; }
+   const el = shell.current;
+   const observer = new IntersectionObserver(entries => {
+     if (entries.some(entry => entry.isIntersecting)) {
+       observer.disconnect();
+       setOpened(true);
+     }
+   }, { root: el.closest('.react-flow'), rootMargin: '64px' });
+   observer.observe(el);
+   return () => observer.disconnect();
+ }, [opened, data.deferPreview, selected, full, revision]);
+ return <div className="board" ref={shell}><NodeResizer minWidth={280} minHeight={240} maxWidth={1800} maxHeight={1800} isVisible={selected} onResizeEnd={(_,p)=>data.onResize(id,p.width,p.height)}/><Handle type="target" position={Position.Left}/><div className="board-head"><div className="board-title">{data.board.title}</div><span>{data.board.width==='mobile'?'手机':'桌面'}</span><button className="nodrag" onClick={retry}>重新渲染</button><button className="nodrag" onClick={()=>setFull(true)}>全屏</button></div>{opened && <Preview board={data.board} onNavigate={data.onNavigate} revision={revision} onRetry={retry} full={full} onClose={close}/>}<Handle type="source" position={Position.Right}/></div>;
 }
 const types={board:BoardNode};
 function Canvas(){
@@ -45,9 +60,9 @@ function Canvas(){
  const connect=useCallback(connection=>setEdges(current=>{const next=addEdge({...connection,animated:false},current);persist(nodesRef.current,next);return next;}),[]);
  useEffect(()=>{const handler=e=>{const d=e.data||{};if(d.type==='snapshot'){
   setWorkspace(d.workspace||'');setNotice(d.notice||'');const current=new Map(nodesRef.current.map(n=>[n.id,n]));
-  setNodes((d.boards||[]).map((board,i)=>({id:board.id,type:'board',position:d.positions?.[board.id]||current.get(board.id)?.position||{x:(i%3)*560,y:Math.floor(i/3)*650},style:d.sizes?.[board.id]||current.get(board.id)?.style||{width:board.width==='mobile'?320:496,height:520},data:{board,onNavigate:navigate,onResize:resize},dragHandle:'.board-head'})));
+  setNodes((d.boards||[]).map((board,i)=>({id:board.id,type:'board',position:d.positions?.[board.id]||current.get(board.id)?.position||{x:(i%3)*560,y:Math.floor(i/3)*650},style:d.sizes?.[board.id]||current.get(board.id)?.style||{width:board.width==='mobile'?320:496,height:520},data:{board,deferPreview:d.boards.length>8,onNavigate:navigate,onResize:resize},dragHandle:'.board-head'})));
   const ids=new Set((d.boards||[]).map(b=>b.id));setEdges((d.edges||[]).filter(edge=>ids.has(edge.source)&&ids.has(edge.target)).map(edge=>({...edge,type:'smoothstep'})));
  }else if(d.type==='notice'||d.type==='error')setNotice(d.message||'');};window.addEventListener('message',handler);vscode.postMessage({type:'ready'});return()=>window.removeEventListener('message',handler);},[navigate,resize]);
- return <div className="shell"><header><div><strong>设计画布</strong><span>{workspace||'当前项目'}</span></div><button onClick={()=>vscode.postMessage({type:'refresh'})}>刷新</button></header>{notice&&<div role="status" className="notice">{notice}</div>}<main><ReactFlow onInit={instance=>{flowRef.current=instance;}} nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodesChange} onConnect={connect} onNodeDragStop={(_,node)=>persist(nodesRef.current.map(item=>item.id===node.id?{...item,position:node.position}:item),edgesRef.current)} onEdgesDelete={deleted=>setEdges(current=>{const removed=new Set(deleted.map(e=>e.id));const next=current.filter(e=>!removed.has(e.id));persist(nodesRef.current,next);return next;})} fitView minZoom={0.08} maxZoom={2} proOptions={{hideAttribution:true}}><Background gap={22} size={1}/><Controls/><MiniMap pannable zoomable/></ReactFlow>{nodes.length===0&&<div className="empty"><strong>画布还没有设计</strong><p>在 Cursor 对话中描述页面，生成后会自动出现在这里。</p></div>}</main><footer>拖动标题移动，选中画板后拖动边框调整大小，拖动圆点连接画板。</footer></div>;
+ return <div className="shell"><header><div><strong>设计画布</strong><span>{workspace||'当前项目'}</span></div><button onClick={()=>vscode.postMessage({type:'refresh'})}>刷新</button></header>{notice&&<div role="status" className="notice">{notice}</div>}<main><ReactFlow onInit={instance=>{flowRef.current=instance;}} nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodesChange} onConnect={connect} onNodeDragStop={(_,node)=>persist(nodesRef.current.map(item=>item.id===node.id?{...item,position:node.position}:item),edgesRef.current)} onEdgesDelete={deleted=>setEdges(current=>{const removed=new Set(deleted.map(e=>e.id));const next=current.filter(e=>!removed.has(e.id));persist(nodesRef.current,next);return next;})} fitView fitViewOptions={nodes.length > 8 ? { nodes: [{ id: nodes[0].id }], padding: 0.18, maxZoom: 1 } : undefined} minZoom={0.08} maxZoom={2} proOptions={{hideAttribution:true}}><Background gap={22} size={1}/><Controls/><MiniMap pannable zoomable/></ReactFlow>{nodes.length===0&&<div className="empty"><strong>画布还没有设计</strong><p>在 Cursor 对话中描述页面，生成后会自动出现在这里。</p></div>}</main><footer>拖动标题移动，选中画板后拖动边框调整大小，拖动圆点连接画板。</footer></div>;
 }
 createRoot(document.getElementById('root')).render(<Canvas/>);

@@ -9,7 +9,7 @@ import { createStore } from './core.mjs';
 const uri='ui://whales/design.html';
 export function createServer(workspace) {
  const store=createStore(workspace);
- const server=new McpServer({name:'whales-cursor-design',version:'0.2.0'});
+ const server=new McpServer({name:'whales-cursor-design',version:'0.2.1'});
  const ui={ui:{resourceUri:uri}};
  const result=(data, text) => ({content:[{type:'text',text}],structuredContent:data});
  const boardResult=(id) => result({board:store.get(id),boards:store.list()}, '画板已保存。若已安装 Whales Design Canvas 扩展，侧栏会尝试自动打开；否则手动打开设计画布。请检查交互和视觉效果；编译成功不代表已完成视觉验证。');

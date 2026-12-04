@@ -2,7 +2,7 @@
   "name": "whales-design-canvas",
   "displayName": "Whales Design Canvas",
   "description": "Display Whales Design artboards in a draggable canvas.",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "mutouwood",
   "engines": {
     "vscode": "^1.85.0"

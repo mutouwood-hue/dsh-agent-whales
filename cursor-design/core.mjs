@@ -1,5 +1,5 @@
 import { resolve, join, isAbsolute } from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import commentStore from './editor-extension/comment-store.cjs';
 import { randomUUID, createHash } from 'node:crypto';
 import { compileDesignSource } from '../lib/design/compile.js';
 import { ARTBOARD_ID_RE, DESIGN_LIMITS, listEntities, readEntity, writeEntity } from '../lib/design/store.js';
@@ -8,9 +8,7 @@ export function createStore(workspace) {
   if (!workspace || !isAbsolute(workspace)) throw new Error('Set WHALES_WORKSPACE to an absolute workspace path.');
   const root = join(resolve(workspace), '.whales-design');
   const project = 'workspace';
-  const commentsFile = join(root, 'comments.json');
-  function comments() { try { return JSON.parse(readFileSync(commentsFile, 'utf8')); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } }
-  function saveComments(rows) { mkdirSync(root, {recursive:true}); const tmp=commentsFile+'.'+randomUUID()+'.tmp'; writeFileSync(tmp, JSON.stringify(rows,null,2)); renameSync(tmp,commentsFile); }
+  const comments = () => commentStore.readComments(root);
   function get(id) {
     if (!ARTBOARD_ID_RE.test(id)) throw Error('Invalid artboard id.');
     const row=readEntity(root, project, 'artboard', id);
@@ -31,8 +29,16 @@ export function createStore(workspace) {
     const board=get(id); const target=board.jsxTable.find(row=>row.wsrc===wsrc);
     const value={id:randomUUID(),boardId:id,wsrc:wsrc||'',line:target?.line||null,tag:target?.tag||'',sourceHash:createHash('sha256').update(board.source).digest('hex'),text:text.trim().slice(0,2000),createdAt:new Date().toISOString(),resolved:false};
     if (!value.text) throw Error('Comment cannot be empty.');
-    const rows=comments(); rows.push(value); saveComments(rows); return value;
+    commentStore.writeComment(root, value);
+    return value;
   }
-  function resolveComments(boardId,ids) { const rows=comments(); for(const row of rows) if(row.boardId===boardId && ids.includes(row.id)) row.resolved=true; saveComments(rows); }
+  function resolveComments(boardId, ids) {
+    const requested = new Set(ids);
+    for (const row of comments()) {
+      if (row.boardId === boardId && requested.has(row.id) && !row.resolved) {
+        commentStore.writeComment(root, { ...row, resolved: true });
+      }
+    }
+  }
   return {root,get,list,write,addComment,comments,resolveComments};
 }

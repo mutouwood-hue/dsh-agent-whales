@@ -1,4 +1,5 @@
 const vscode = require('vscode');
+const { writeComment } = require('./comment-store.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -44,8 +45,7 @@ function activate(context) {
     const text=String(msg.text||'').trim().slice(0,2000); if(!text)throw Error('请输入修改意见');
     const root=rootOf(folder), dir=path.join(root,'design','workspace','artboards',id); const meta=JSON.parse(fs.readFileSync(path.join(dir,'meta.json'),'utf8')); const source=fs.readFileSync(path.join(dir,'source.tsx'),'utf8');
     const wsrc=String(msg.wsrc||''); const hit=(meta.jsxTable||[]).find(row=>row.wsrc===wsrc); const comment={id:crypto.randomUUID(),boardId:id,wsrc,line:hit?.line||null,tag:hit?.tag||'',sourceHash:crypto.createHash('sha256').update(source).digest('hex'),text,createdAt:new Date().toISOString(),resolved:false};
-    const target=path.join(root,'comments.json'); let comments=[]; try {comments=JSON.parse(fs.readFileSync(target,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
-    comments.push(comment);const temp=target+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(comments,null,2));fs.renameSync(temp,target);
+    writeComment(root, comment);
     const prompt=`请读取画板 ${id} 的未处理批注并按意见修改，修改后在 whales_design_write 的 resolvesComments 中传入批注 ID ${comment.id}。`;
     await vscode.env.clipboard.writeText(prompt);
     return '批注已保存，修改请求已复制，请粘贴到 Cursor 对话。';
