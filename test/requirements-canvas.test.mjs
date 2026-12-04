@@ -99,7 +99,15 @@ function makeFetch(state) {
       return ok({ rev: state.rev, nodes: state.savedNodes });
     }
     if (target.startsWith("/canvas")) return ok({ rev: state.rev || 1, nodes: state.savedNodes || {}, elements: [] });
+    if (target === "/projects/p1/requirements" && method === "POST") {
+      const input = JSON.parse(init.body);
+      state.created.push(input);
+      const requirement = row({ reqId: "new", ...input });
+      state.rows.push(requirement);
+      return ok({ requirement });
+    }
     if (target === "/projects/p1/requirements") return state.noRequirementsRoute ? { code: 404, msg: "not found" } : ok({ requirements: state.rows });
+    if (target === "/projects/p1/requirements/new") return ok({ requirement: state.rows.find((item) => item.reqId === "new") });
     return ok({});
   };
 }
@@ -130,6 +138,36 @@ async function renderCanvas(state) {
   view.rerender();
   return { t, view, flow: () => flowProps, restore: () => { if (original === undefined) delete globalThis.fetch; else globalThis.fetch = original; } };
 }
+
+test("画布的新需求入口能保存需求，提交期间重复触发只写一次", async () => {
+  const state = { puts: [], rows: [], created: [] };
+  const c = await renderCanvas(state);
+  try {
+    const entry = [];
+    collect(c.view.tree, entry, (n) => n.type === "button" && texts(n) === "[canvas.req.new]");
+    entry[0].props.onClick();
+    c.view.rerender();
+    const form = [];
+    collect(c.view.tree, form, (n) => n.type === "form");
+    assert.match(texts(form[0]), /\[req\.new\.name\]/);
+    const fields = [];
+    collect(form[0], fields, (n) => n.type === "input" || n.type === "textarea");
+    fields[0].props.onChange({ target: { value: "场地确认" } });
+    fields[1].props.onChange({ target: { value: "确定场地和档期" } });
+    c.view.rerender();
+    const filled = [];
+    collect(c.view.tree, filled, (n) => n.type === "form");
+    const event = { preventDefault() {} };
+    await Promise.all([filled[0].props.onSubmit(event), filled[0].props.onSubmit(event)]);
+    await c.view.settle(10);
+    c.view.rerender();
+    assert.deepEqual(state.created, [{ title: "场地确认", goal: "确定场地和档期" }]);
+    const dialogs = [];
+    collect(c.view.tree, dialogs, (n) => n.props.role === "dialog");
+    assert.equal(dialogs[0].props["aria-label"], "场地确认");
+    assert.ok(c.flow().nodes.some((node) => node.id === "req:new"), "新需求要出现在画布");
+  } finally { c.restore(); }
+});
 
 test("画布接线：需求卡作为节点出现（未归类除外），按需求排序，卡片内容是真的；工具条有需求入口并带「需要你处理」数", async () => {
   const state = { puts: [], rows: [
@@ -207,7 +245,7 @@ test("画布接线：存过位置的需求卡刷新后回到原处；没有需�
   try {
     assert.equal(none.flow().nodes.filter((n) => n.id.startsWith("req:")).length, 0);
     const buttons = [];
-    collect(none.view.tree, buttons, (n) => n.type === "button" && n.props.title === "[canvas.req.title]");
+    collect(none.view.tree, buttons, (n) => n.type === "button" && n.props.title === "[req.new.title]");
     assert.equal(texts(buttons[0]), "[canvas.req.new]", "没有需求时入口是「＋ 新需求」，不是「需要你处理 0」");
     assert.ok(none.flow().nodes.some((n) => n.id === "m"), "画布本身照常");
   } finally { none.restore(); }

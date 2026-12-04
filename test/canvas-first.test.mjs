@@ -194,6 +194,28 @@ test("Composer 卡：用户点「发送」才提交；空草稿 / 发送中按�
   });
 });
 
+test("原型协作可在用户点击发送时附上原稿定位，并在发送后登记候选稿", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const { plugin } = loadPlugin({ react: shim });
+  installDocumentStub();
+  const { log, actions } = fakeActions();
+  let registered = false;
+  await withFetch(() => ok({ rows: [] }), async () => {
+    const view = mount(plugin.__test.WbSessionComposer, {
+      t: KEY, sessionId: "s1", inputActions: actions, wbExpectedSessionId: "s1",
+      wbPrepareMessage(text) {
+        return { body: text + "（原稿 main）", onSent() { registered = true; } };
+      }
+    });
+    byTag(view.tree, "textarea")[0].props.onChange({ target: { value: "缩短说明" } });
+    view.rerender();
+    assert.equal(registered, false);
+    buttonByText(view.tree, "chat.send").props.onClick();
+    assert.deepEqual(log, [["setDraft", "缩短说明（原稿 main）"], ["submit"]]);
+    assert.equal(registered, true);
+  });
+});
+
 // ── 画布 Composer：主对话在问你（真机反馈 2026-11-18）────────────────────────
 
 test("提问归一 + 回答批次：口径对齐官方提问卡", () => {
@@ -685,4 +707,99 @@ test("布局：Agent 列行距不小于卡高（真机曾两两叠 10px），且
     assert.ok(agents[i].y >= agents[i - 1].y + agents[i - 1].h, `第 ${i} 张 Agent 卡不能压到上一张`);
     assert.equal(agents[i].y - agents[i - 1].y, 168, "与占位节点 / MCP 列的 168 行距一致");
   }
+});
+
+test("项目待办排除项目外的提问，主会话可直接提交并同步移除", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const main = "session-main";
+  const pending = fakeQuestion({ sessionId: main, key: "question:session-main:call-1" });
+  const statuses = new Map([[main, { pendingInteraction: pending }], ["other", {
+    pendingInteraction: fakeQuestion({ questions: [{ question: "别的会话的问题" }] })
+  }]]);
+  let logged = { callId: pending.callId, questions: pending.questions };
+  const handle = path => path.startsWith("/sessions/session-main/messages")
+    ? ok({ sessionId: main, rows: [{ role: "assistant", text: "普通聊天里的问句？" }], question: logged })
+    : canvasFetch(path);
+  await withFetch(handle, async () => {
+    const opened = [];
+    const view = await flowMount(mount, api, { t: KEY, projectId: "p1", useSessionStatus: select => select(statuses),
+      onOpenSession: id => opened.push(id) }, loaded);
+    try {
+      const inbox = () => byTag(view.view.tree, "button").find(b => texts(b).startsWith("[nav.inbox]"));
+      const modal = () => byTag(view.view.tree, "div").find(n => n.props.role === "dialog");
+      assert.match(texts(inbox()), /chat.question.status/);
+      inbox().props.onClick();
+      await view.settle();
+      assert.match(texts(modal()), /画哪个页面/);
+      assert.doesNotMatch(texts(modal()), /别的会话的问题|普通聊天里的问句|inbox.empty/);
+      byTag(modal(), "input")[0].props.onChange({ target: { value: "先做详情页" } });
+      view.rerender();
+      const submit = buttonByText(modal(), "chat.question.submit");
+      submit.props.onClick();
+      submit.props.onClick();
+      await view.settle();
+      assert.deepEqual(pending.answered, [{ answers: [{ id: "page", selected: [], custom: "先做详情页" }] }]);
+      statuses.delete(main);
+      view.rerender();
+      assert.match(texts(modal()), /inbox.empty/, "此前的同一条日志不能让已回答的问题再出现");
+      assert.doesNotMatch(texts(inbox()), /chat.question.status/);
+
+      const next = fakeQuestion({ sessionId: main, key: "question:session-main:call-2", callId: "call-2" });
+      statuses.set(main, { pendingInteraction: next });
+      view.rerender();
+      assert.ok(buttonByText(modal(), "chat.question.submit"));
+      next.set({ closed: true });
+      await view.settle();
+      assert.match(texts(modal()), /inbox.empty/, "原对话关闭提问时不必关掉待办再打开");
+
+      statuses.delete(main);
+      logged = { callId: "log-only", questions: [{ question: "日志中尚未回答的问题" }] };
+      await api.wbCache.read("/sessions/session-main/messages?limit=8");
+      view.rerender();
+      assert.match(texts(modal()), /日志中尚未回答/);
+      assert.equal(buttonByText(modal(), "chat.question.submit"), undefined);
+      buttonByText(modal(), "chat.openFull").props.onClick();
+      assert.deepEqual(opened, [main]);
+    } finally { mount(() => null, {}); api.wbCache.reset(); }
+  });
+});
+
+test("项目待办同时列出主会话审批和临时子会话的问题，并排除其他项目", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const main = "session-main";
+  const child = "runtime-child";
+  const approval = fakeQuestion({ sessionId: main, kind: "approval", questions: undefined });
+  const review = fakeQuestion({ sessionId: child, kind: "plan-review", review: {}, questions: [] });
+  const statuses = new Map([[main, { pendingInteraction: approval }], [child, { pendingInteraction: review }],
+    ["unrelated", { pendingInteraction: fakeQuestion() }]]);
+  const opened = [];
+  await withFetch(path => path === "/projects/p1/agents" ? ok({ sessions: [
+    { sessionId: child, parentSessionId: main, title: "临时成员" }
+  ] }) : canvasFetch(path), async () => {
+    const view = await flowMount(mount, api, { t: KEY, projectId: "p1", useSessionStatus: select => select(statuses),
+      onOpenSession: (...args) => opened.push(args) }, loaded);
+    try {
+      const open = () => byTag(view.view.tree, "button").find(b => texts(b).startsWith("[nav.inbox]")).props.onClick();
+      const cards = () => byTag(view.view.tree, "div").filter(node => node.props["data-inbox-session"]);
+      open();
+      await view.settle();
+      assert.deepEqual(cards().map(n => n.props["data-inbox-session"]), [main, child]);
+      assert.match(texts(cards()[0]), /office.wait.approval/);
+      assert.match(texts(cards()[1]), /临时成员.*office.wait.plan-review/);
+      buttonByText(cards()[1], "chat.openFull").props.onClick();
+      assert.deepEqual(opened, [[child, main]]);
+      open();
+      await view.settle();
+      approval.set({ closed: true });
+      await view.settle();
+      assert.deepEqual(cards().map(n => n.props["data-inbox-session"]), [child]);
+      assert.deepEqual(approval.answered, []);
+    } finally { mount(() => null, {}); api.wbCache.reset(); }
+  });
 });

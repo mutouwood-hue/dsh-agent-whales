@@ -99,3 +99,4 @@ import "./absorption-host.test.mjs";
 import "./absorption-ui.test.mjs";
 import "./design-render.test.mjs";
 import "./proactive.test.mjs";
+import "./ui-controls.test.mjs";

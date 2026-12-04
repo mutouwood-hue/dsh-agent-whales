@@ -173,7 +173,9 @@ test("画布通过文件变更流定向刷新，弹窗锚定画布而不是浏�
 
 test("画布底部工具条只放按钮，窄侧栏隐藏小地图以减少遮挡", () => {
   const source = readFileSync(new URL("../lib/client.js", import.meta.url), "utf8");
-  assert.match(source, /daw-wb-canvaswrap>\.daw-wb-toolbar>\.daw-wb-btn\{flex:0 0 auto\}/);
+  assert.match(source, /daw-wb-canvaswrap>\.daw-wb-toolbar\{[^}]*flex-wrap:nowrap/);
+  assert.match(source, /\.daw-canvas-action\{[^}]*flex:none;[^}]*white-space:nowrap/);
+  assert.match(source, /\.daw-canvas-action\[data-hidden=true\]\{[^}]*position:absolute;[^}]*visibility:hidden/);
   assert.match(source, /data-narrow='true'\] \.react-flow__minimap\{display:none\}/);
   assert.doesNotMatch(source, /h\("span", \{ className: "daw-wb-note" \}, t\("tab\.note\.canvas"\)\)/);
 });

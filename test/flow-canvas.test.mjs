@@ -155,7 +155,7 @@ test("新画布接线：ReactFlow 收到派生节点与类型化边；依赖模�
   globalThis.fetch = (url, init) => {
     const target = String(url).replace("/agent-whales/api", "");
     calls.push({ target, init });
-    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(canvasFetch(target)) });
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(target === "/canvas?projectId=p1" ? ok({ rev: 1, nodes: {}, elements: FLOW_ELEMENTS }) : canvasFetch(target)) });
   };
   try {
     for (const url of ["/projects/p1", "/tasks?projectId=p1", "/sessions"]) await t.wbCache.read(url).catch(() => {});
@@ -168,7 +168,19 @@ test("新画布接线：ReactFlow 收到派生节点与类型化边；依赖模�
     assert.ok(!ids.includes("__thread") && !ids.some((id) => id.indexOf("mcp:") === 0 || id === "__mcpguide"), "Thread 与 MCP 节点已删除：" + ids.join(","));
     assert.equal(flowProps.deleteKeyCode, null, "不让 Backspace 静默删线");
     const kinds = flowProps.edges.map((edge) => edge.data.kind).sort();
-    assert.deepEqual(kinds, ["dependency", "relay"], "t2 等 t1 → a→b 依赖实线；a↔m 互发虚线");
+    assert.deepEqual(kinds, ["dependency", "flow", "relay"], "t2 等 t1 → a→b 依赖实线；a↔m 互发虚线");
+
+    assert.ok(ids.includes("note-1"), "普通便签必须出现在画布上");
+    const connectSteps = () => flowProps.onConnect({ source: "flow:main:chk", target: "flow:main:map" });
+    const edgeWrites = () => calls.filter(call => call.target === "/canvas/elements" && call.init?.method === "POST");
+    loaded.win.prompt = () => null;
+    connectSteps();
+    await view.settle();
+    assert.equal(edgeWrites().length, 0, "取消标签不应写入连线");
+    loaded.win.prompt = () => "";
+    connectSteps();
+    await view.settle();
+    assert.equal(JSON.parse(edgeWrites()[0].init.body).upsert[0].data.label, "", "确认留空仍可连线");
 
     // 默认互发模式：拖 b → m 走 /links
     flowProps.onConnect({ source: "b", target: "m" });
@@ -490,6 +502,21 @@ function mountFlowStage(initial) {
   const view = mount(WbFlowStage, props);
   return { props, view, flow: () => flow };
 }
+
+test("交付区避让展开后的技术文档和已有设计画板，模块原位保留", () => {
+  const composer = { id: "main", kind: "composer", x: 430, y: 220, w: 320, h: 330 };
+  const note = { id: "draft:technical", kind: "note", x: 830, y: -80, w: 320 };
+  const board = { id: "board:design", kind: "artboard", x: 1200, y: 220, w: 460, h: 380 };
+  const panel = { id: "files:deliveries", kind: "file-group", referenceLayout: true, w: 328, h: 149, expandedHeight: 149 };
+  const { view, flow } = mountFlowStage({ items: [composer, note, board, panel] });
+  const position = (id) => flow().nodes.find((node) => node.id === id).position;
+  assert.deepEqual(position(panel.id), { x: 810, y: 220 });
+  flow().onNodesChange([{ type: "dimensions", id: note.id, dimensions: { width: 320, height: 480 } }]);
+  view.rerender();
+  assert.deepEqual(position(panel.id), { x: 1692, y: 220 });
+  assert.deepEqual(position(note.id), { x: 830, y: -80 });
+  assert.deepEqual(position(board.id), { x: 1200, y: 220 });
+});
 
 test("画布滚轮平移、跨平台修饰键横移与光标居中缩放", () => {
   const { wbWheelViewport } = api();

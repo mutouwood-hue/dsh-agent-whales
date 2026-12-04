@@ -1,3 +1,4 @@
+import { controls } from "./ui/bindings.js";
 import { createElement as h, useEffect, useState } from "react";
 
 export function artifactFilename(title, extension) {
@@ -43,8 +44,7 @@ export function ArtifactExport({ target, options, labels, runExport }) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 	useEffect(() => { setError(""); }, [target]);
-	async function run(event) {
-		const format = event.currentTarget.value;
+	async function run(format) {
 		if (!format) return;
 		let popup = null;
 		setError("");
@@ -59,7 +59,8 @@ export function ArtifactExport({ target, options, labels, runExport }) {
 		} finally { setBusy(false); }
 	}
 	return h("span", { className: "nodrag nopan", onClick: (event) => event.stopPropagation() },
-		h("select", { className: "daw-wb-select", value: "", disabled: busy, "aria-label": labels.action, onChange: run },
+		controls.ActionMenu ? h(controls.ActionMenu, { label: busy ? labels.working : labels.action, options, disabled: busy, onAction: run }) :
+		h("select", { className: "daw-wb-select", value: "", disabled: busy, "aria-label": labels.action, onChange: event => run(event.currentTarget.value) },
 			h("option", { value: "", disabled: true }, busy ? labels.working : labels.action),
 			options.map(([value, label]) => h("option", { key: value, value }, label))),
 		error ? h("span", { role: "alert", style: { display: "block", whiteSpace: "normal" } }, error) : null);
