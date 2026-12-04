@@ -6,6 +6,7 @@ import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { Toggle } from "@base-ui/react/toggle";
 import { Select as SelectPrimitive } from "@base-ui/react/select";
 import { Menu } from "@base-ui/react/menu";
+import { Popover } from "@base-ui/react/popover";
 import { Dialog } from "@base-ui/react/dialog";
 
 export const Button = forwardRef(function Button({ className = "", ...props }, ref) {
@@ -81,6 +82,22 @@ export function ActionMenu({ label, options, disabled, onAction, compact = false
 			</Menu.Positioner>
 		</Menu.Portal>
 	</Menu.Root>;
+}
+
+// Canvas triggers scale with React Flow. The popup uses the host overlay at reading size.
+export function BoardPopover({ triggerContent, triggerClass, label, align, children }) {
+	const { trigger, scope, onOpenChange } = usePopupScope();
+	const [open, setOpen] = useState(false);
+	return <Popover.Root open={open} modal={false} onOpenChange={next => { onOpenChange(next); setOpen(next); }}>
+		<Popover.Trigger ref={trigger} type="button" aria-label={label} title={label} className={triggerClass + " nodrag nopan"}>{triggerContent}</Popover.Trigger>
+		<Popover.Portal container={scope.container}>
+			<Popover.Positioner align={align} side="bottom" sideOffset={5} className="daw-ui-positioner" style={scope.style}>
+				<Popover.Popup aria-label={label} className="daw-ui-popup daw-board-popup nodrag nopan nowheel" onPointerDown={stop} onClick={stop} onWheel={stop}>
+					{children(() => setOpen(false))}
+				</Popover.Popup>
+			</Popover.Positioner>
+		</Popover.Portal>
+	</Popover.Root>;
 }
 
 export function DialogSurface({ maskClass, panelProps, onClose, children }) {
