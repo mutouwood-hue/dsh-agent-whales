@@ -85,11 +85,11 @@ export function ActionMenu({ label, options, disabled, onAction, compact = false
 }
 
 // Canvas triggers scale with React Flow. The popup uses the host overlay at reading size.
-export function BoardPopover({ triggerContent, triggerClass, label, align, children }) {
+export function BoardPopover({ triggerContent, triggerClass, label, align, children, buttonRef }) {
 	const { trigger, scope, onOpenChange } = usePopupScope();
 	const [open, setOpen] = useState(false);
 	return <Popover.Root open={open} modal={false} onOpenChange={next => { onOpenChange(next); setOpen(next); }}>
-		<Popover.Trigger ref={trigger} type="button" aria-label={label} title={label} className={triggerClass + " nodrag nopan"}>{triggerContent}</Popover.Trigger>
+		<Popover.Trigger ref={node => { trigger.current = node; if (buttonRef) buttonRef.current = node; }} type="button" aria-label={label} title={label} className={triggerClass + " nodrag nopan"}>{triggerContent}</Popover.Trigger>
 		<Popover.Portal container={scope.container}>
 			<Popover.Positioner align={align} side="bottom" sideOffset={5} className="daw-ui-positioner" style={scope.style}>
 				<Popover.Popup aria-label={label} className="daw-ui-popup daw-board-popup nodrag nopan nowheel" onPointerDown={stop} onClick={stop} onWheel={stop}>
@@ -98,6 +98,24 @@ export function BoardPopover({ triggerContent, triggerClass, label, align, child
 			</Popover.Positioner>
 		</Popover.Portal>
 	</Popover.Root>;
+}
+
+export function ArtifactRail({ title, displayTitle = title, kind, description, details, moreLabel, quick, actions = [], extra, accessory, back, moreRef, nodeHeader = false, dragHandle = false }) {
+	const info = <div className="daw-board-meta"><strong>{title}</strong>
+		{description && <span>{description}</span>}{details}</div>;
+	return <header className={nodeHeader ? "daw-board-rail daw-wb-node-head" : "daw-board-rail"} data-device={kind} data-design-head={dragHandle ? "1" : undefined}>
+		<i className="daw-board-device" aria-hidden="true" />
+		<BoardPopover triggerClass="daw-board-name" triggerContent={<span>{displayTitle}</span>} label={title} align="start">{() => info}</BoardPopover>
+		{accessory}
+		<span className="daw-board-drag" />
+		{back && <Button className="daw-board-back nodrag nopan" aria-label={back.label} title={back.label} onClick={back.run}>←</Button>}
+		{quick && <Button className="daw-board-quick nodrag nopan" aria-pressed={quick.pressed} onClick={quick.run}>{quick.label}</Button>}
+		<BoardPopover triggerClass="daw-board-more" triggerContent="···" label={moreLabel} align="end" buttonRef={moreRef}>{close =>
+			<>{info}<div className="daw-board-actions">{actions.filter(Boolean).map(item =>
+				<Button key={item.label} aria-pressed={item.pressed} className="daw-board-action" onClick={() => { close(); item.run(); }}>{item.label}</Button>
+			)}{extra}</div></>
+		}</BoardPopover>
+	</header>;
 }
 
 export function DialogSurface({ maskClass, panelProps, onClose, children }) {
