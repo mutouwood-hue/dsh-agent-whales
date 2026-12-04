@@ -2273,17 +2273,18 @@ describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
     emit(unknown + "；" + foreign + "-suffix", human);
     await assert.rejects(() => send("session-a", foreign), /40704/);
     emit(member + " ；  " + foreign + "，" + member, human);
+    await send(member, foreign);
+    await send(foreign, member);
     const read = await h.tools.whales_visit_read.execute({ sessionId: foreign }, exec("session-a"));
     assert.equal(read.messages[0].text, "正文");
     await send("session-a", member);
     await send("session-a", foreign);
     await send(foreign, "session-a");
-    assert.deepEqual(delivered, [[member, "session-a"], [foreign, "session-a"], ["session-a", foreign]]);
+    assert.deepEqual(delivered, [[foreign, member], [member, foreign], [member, "session-a"], [foreign, "session-a"], ["session-a", foreign]]);
     const ledger = JSON.parse(readFileSync(join(h.dir, "handoffs.json"), "utf8")).entries;
     assert.deepEqual(ledger.map(row => [row.to, row.from]), delivered);
     assert.ok(ledger.every(row => row.kind === "visit" && row.messageId));
     await assert.rejects(() => send("session-b", foreign), /40704/);
-    await assert.rejects(() => send(member, foreign), /40704/);
     const before = (await h.call("GET", projectPath)).body.data.project;
     assert.ok(before.members.some(row => row.sessionId === member));
     assert.ok(before.conversationRefs.some(ref => ref.sessionId === foreign && ref.relaySessionIds.includes("session-a")));
@@ -2293,6 +2294,58 @@ describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
     assert.deepEqual((await h.call("GET", projectPath)).body.data.project, before);
     await h.call("DELETE", projectPath + "/conversation-references", { sessionId: foreign });
     await assert.rejects(() => send(foreign, "session-a"), /40704/);
+    await assert.rejects(() => send(member, foreign), /40704/);
+    await assert.rejects(() => send(foreign, member), /40704/);
+  });
+
+  test("共同点名按消息授权，同源和异源引用均可互发，移除或只读重加不恢复旧关系", async () => {
+    const [a, b, c, local1, local2] = [1, 2, 3, 4, 5].map(n => "session-10000000-0000-4000-8000-" + String(n).padStart(12, "0"));
+    const deliveries = [];
+    const agents = new Map(["session-a", "session-b", a, b, c, local1, local2].map(id => [id, {
+      id, status: "idle", session: { id, events: [] }, steer: message => deliveries.push([message.source.senderSessionId, id])
+    }]));
+    const h = m6Harness({ agents: { get: id => agents.get(id), list: () => [] } });
+    const base = "/agent-whales/api/projects";
+    const dest = base + "/" + await createProject(h);
+    const source = (await h.call("POST", base, { name: "来源一", mainSessionId: "session-b" })).body.data.project;
+    for (const id of [a, b]) await h.call("POST", base + "/" + source.projectId + "/members", { sessionId: id });
+    const other = (await h.call("POST", base, { name: "来源二", mainSessionId: c })).body.data.project;
+    const sourceBefore = (await h.call("GET", base + "/" + source.projectId)).body.data.project;
+    const emit = (...ids) => h.listeners["session/event"]({ id: "session-a" }, { type: "user/message",
+      data: { content: [{ type: "text", text: ids.join("；") }], source: { kind: "user", rpcId: "web-prompt" } } });
+    const send = (from, to) => h.tools.whales_visit_send.execute({ sessionId: to, message: "核对", mode: "steer" }, { agent: { id: from } });
+    const project = async () => (await h.call("GET", dest)).body.data.project;
+    emit(a);
+    emit(b);
+    await assert.rejects(() => send(a, b), /40707/);
+    emit(a, b, b);
+    emit(b, c);
+    await send(a, b);
+    await send(b, a);
+    await send(b, c);
+    await send(c, b);
+    await assert.rejects(() => send(a, c), /40704/);
+    emit(a, b, c);
+    await send(a, c);
+    await send(c, a);
+    await h.tools.whales_brief_read.execute({ sessionId: b }, { agent: { id: a } });
+    assert.deepEqual(deliveries, [[a, b], [b, a], [b, c], [c, b], [a, c], [c, a]]);
+    const linked = await project();
+    emit(c, b, a);
+    await send(a, b);
+    assert.deepEqual(await project(), linked);
+    assert.deepEqual((await h.call("GET", base + "/" + source.projectId)).body.data.project, sourceBefore);
+    assert.deepEqual((await h.call("GET", base + "/" + other.projectId)).body.data.project, other);
+    await h.call("DELETE", dest + "/conversation-references", { sessionId: b });
+    await send(a, c);
+    await h.call("POST", dest + "/conversation-references", { sessionId: b, sourceProjectId: source.projectId });
+    await assert.rejects(() => send(a, b), /40707/);
+    await assert.rejects(() => send(b, c), /40704/);
+
+    emit(local1, local2);
+    await send(local1, local2);
+    await send(local2, local1);
+    assert.equal((await project()).links.filter(link => link.a === local1 && link.b === local2).length, 1);
   });
 
   test("跨项目画布引用保留归属，主对话可读离线正文与轨迹，移除即撤销", async () => {
