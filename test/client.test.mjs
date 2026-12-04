@@ -202,7 +202,7 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
   assert.equal(typeof tail.component, "function");
   assert.equal(definitions.length, 1);
   const definition = definitions[0];
-  const start = { type: "turn/start", data: { turn: 4 } };
+  const start = { type: "turn/start", seq: 11, data: { turn: 4 } };
   const call = { type: "tool/call", data: { turn: 4, callId: "board-call", name: "whales_design_write", arguments: '{"kind":"artboard"}' } };
   const component = { type: "tool/call", data: { ...call.data, arguments: '{"kind":"component"}' } };
   assert.equal(definition.match(component), null);
@@ -215,13 +215,17 @@ test("apply：注册 shell.overlay 与 settings.section，并登记中英文案"
   assert.equal(definition.update({ state: pinned }, { event: result }), pinned);
   result.data.message.isError = false;
   const saved = definition.update({ state: pinned }, { event: result });
-  assert.equal(definition.buildLocationData({ state: saved }, "turn").value.join(","), "board-call");
+  assert.equal(definition.buildLocationData({ state: saved }, "turn").value.calls.join(","), "board-call");
   const flowCall = { type: "tool/call", data: { ...call.data, name: "whales_flow_draw", callId: "flow-call" } };
   assert.equal(definition.match(flowCall).id, "4");
   const withFlow = definition.update({ state: saved }, { event: flowCall });
   const flowResult = { type: "tool/result", data: { turn: 4, callId: "flow-call", message: { isError: false } } };
   const delivered = definition.update({ state: withFlow }, { event: flowResult });
-  assert.equal(definition.buildLocationData({ state: delivered }, "turn").value.join(","), "board-call,flow-call");
+  assert.equal(definition.buildLocationData({ state: delivered }, "turn").value.calls.join(","), "board-call,flow-call");
+  const end = { type: "turn/end", seq: 24, data: { turn: 4, reason: { kind: "completed" } } };
+  assert.equal(definition.match(end).id, "4");
+  const finishedWithoutCalls = definition.update({ state: definition.start({}, { event: start }) }, { event: end });
+  assert.deepEqual(definition.buildLocationData({ state: finishedWithoutCalls }, "turn").value, { calls: [], startSeq: 11, endSeq: 24 });
   for (const entry of registrations.slice(0, 2)) {
     assert.equal(entry.options.id, "agent-whales");
     assert.equal(typeof entry.component, "function");

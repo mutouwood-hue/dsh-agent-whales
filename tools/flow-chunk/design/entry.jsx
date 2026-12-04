@@ -1,3 +1,5 @@
+import { controls } from "../ui/bindings.js";
+export { setWhalesControls } from "../ui/bindings.js";
 /**
  * lib/client.design.js 的入口 —— 组件工坊的画布半边（设计方案 §9.1 / §9.2 / §6.4）。
  *
@@ -13,6 +15,7 @@
  */
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { sandboxSrcdoc, SANDBOX_CSP } from "../../../lib/design/sandbox.js";
 
 import { buildExportHtml, isControlledDesignPack, usesDesignPack } from "../../../lib/design/transfer.js";
@@ -145,7 +148,7 @@ function createSandboxHost(frame, options) {
 		nonce = nextNonce();
 		return waitFor((done) => {
 			initResolve = done;
-			frame.contentWindow.postMessage({ type: "init", nonce, runtime: payload.runtime, styles: payload.styles, packCode: payload.bundle }, "*");
+			frame.contentWindow.postMessage({ type: "init", nonce, fontFamily: frame.ownerDocument?.defaultView?.getComputedStyle(frame).fontFamily, runtime: payload.runtime, styles: payload.styles, packCode: payload.bundle }, "*");
 		}, "沙箱初始化超时");
 	}
 	function render(spec) {
@@ -323,7 +326,7 @@ function DesignExport({ target, exportRef, labels = defaultExportLabels }) {
 // ── 节点：组件 / 画板 ────────────────────────────────────────────────────────
 
 const chrome = {
-	card: { background: "var(--daw-glass-card, var(--daw-surface, #fff))", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, boxShadow: "0 6px 18px rgba(0,0,0,.06)", overflow: "hidden" },
+	card: { background: "var(--daw-frame-fill, var(--daw-surface, #fff))", border: "1px solid var(--daw-frame-line, var(--daw-border))", borderRadius: 6, overflow: "hidden" },
 	head: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", borderBottom: "1px solid var(--daw-border, #dce2ee)", fontSize: 12, cursor: "grab", whiteSpace: "nowrap" },
 	tag: { fontSize: 10, padding: "2px 6px", borderRadius: 999, background: "var(--daw-accent-bg, #f9effa)", color: "var(--daw-accent, #c05bd0)", fontWeight: 600 },
 	muted: { color: "var(--daw-text-muted, #8a93a6)" }
@@ -356,8 +359,8 @@ function useDesignFrame(props, defaultWidth) {
 	latestSize.current = size;
 	const enabled = !props.review;
 	function commit(next) { setSize(next); latestSize.current = next; props.data?.onFrameResize?.(next.w, next.h); }
-	const handle = enabled ? React.createElement("button", {
-		type: "button", className: "nodrag nopan", "aria-label": "调整设计图外框大小", title: "拖拽调整大小；方向键微调",
+	const handle = enabled ? React.createElement(controls.Button, {
+		type: "button", className: "daw-artifact-resize nodrag nopan", "aria-label": "调整设计图外框大小", title: "拖拽调整大小；方向键微调",
 		style: { position: "absolute", right: 0, bottom: 0, width: 22, height: 22, padding: 0, border: 0, borderRadius: "6px 0 10px 0", background: "var(--daw-surface, #fff)", color: "#64748b", cursor: "nwse-resize", touchAction: "none", zIndex: 4 },
 		onPointerDown: (event) => {
 			if (event.button !== 0) return;
@@ -615,7 +618,7 @@ function SandboxPreview(props) {
 		}),
 		state.status === "loading" ? React.createElement("div", { style: { position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "#8a93a6", background: "rgba(255,255,255,.6)" } }, "沙箱渲染中…") : null,
 		state.status === "error" ? React.createElement("div", { style: { position: "absolute", left: 8, right: 8, bottom: 8, border: "1px solid #dc2626", background: "#fef2f2", color: "#991b1b", borderRadius: 8, padding: "6px 8px", fontSize: 11, fontFamily: "ui-monospace, Consolas, monospace", maxHeight: 120, overflow: "auto", whiteSpace: "pre-wrap" } }, React.createElement("span", { role: "alert" }, "渲染出错：" + String(state.error || "预览内容为空").slice(0, 400)),
-			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag nopan", style: { marginLeft: 8 }, onClick: retry }, "重新渲染")) : null,
+			React.createElement(controls.Button, { type: "button", className: "daw-wb-btn nodrag nopan", style: { marginLeft: 8 }, onClick: retry }, "重新渲染")) : null,
 		state.status === "ok" && state.info?.missingCssVariables?.length ? React.createElement("div", {
 			role: "status", style: { position: "absolute", left: 8, right: 8, bottom: 8, padding: "5px 8px", borderRadius: 6, background: "#fff5df", color: "#784a09", fontSize: 11, overflowWrap: "anywhere", pointerEvents: "none" }
 		}, "样式缺少 CSS 变量 " + state.info.missingCssVariables.join("、")) : null,
@@ -641,8 +644,8 @@ function SandboxPreview(props) {
 				style: { width: "100%", boxSizing: "border-box", height: 56, resize: "vertical", font: "12px system-ui", padding: 6, borderRadius: 6, border: "1px solid #dce2ee" }
 			}),
 			React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 6, alignItems: "center" } },
-				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: submitComment, disabled: commentSending || String(commentText || "").trim() === "" }, "提交"),
-				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: commentSending, onClick: () => { setPendingPick(null); setCommentText(""); setCommentNote(""); } }, "取消"),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", onClick: submitComment, disabled: commentSending || String(commentText || "").trim() === "" }, "提交"),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: commentSending, onClick: () => { setPendingPick(null); setCommentText(""); setCommentNote(""); } }, "取消"),
 				React.createElement("span", { role: "status", style: { color: "#5b6577", marginLeft: "auto" } }, commentNote)
 			)
 		) : null,
@@ -655,12 +658,12 @@ function SandboxPreview(props) {
 			React.createElement("div", { style: { color: "#5b6577", marginBottom: 4 } }, "直接改 · " + (pendingPick.tag || "元素") + (pendingPick.line ? " · L" + pendingPick.line : "")),
 			React.createElement("textarea", { value: editText, onChange: (event) => setEditText(event.target.value), placeholder: "修改这个元素的文字", style: { width: "100%", boxSizing: "border-box", height: 42, resize: "vertical", font: "12px system-ui", padding: 6, borderRadius: 6, border: "1px solid #dce2ee" } }),
 			React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 6 } },
-				React.createElement("button", { type: "button", className: "daw-wb-btn", onClick: () => saveEdit({ text: editText }) }, "保存文字"),
-				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => { setPendingPick(null); setEditInfo(null); setEditNote(""); } }, "取消")),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", onClick: () => saveEdit({ text: editText }) }, "保存文字"),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => { setPendingPick(null); setEditInfo(null); setEditNote(""); } }, "取消")),
 			editInfo && editInfo.error ? React.createElement("div", { style: { color: "#b45309", marginTop: 6 } }, editInfo.error) : null,
 			editInfo && Array.isArray(editInfo.classes) ? editInfo.classes.map((row) => React.createElement("label", { key: row.name, style: { display: "flex", alignItems: "center", gap: 6, marginTop: 6 } },
 				React.createElement("span", { style: { color: "#5b6577", minWidth: 70 } }, row.family),
-				React.createElement("select", { value: row.name, onChange: (event) => saveEdit({ fromClass: row.name, toClass: event.target.value }), style: { font: "12px system-ui", padding: 4, borderRadius: 6, border: "1px solid #dce2ee", maxWidth: "100%" } },
+				React.createElement(controls.Select, { value: row.name, onChange: (event) => saveEdit({ fromClass: row.name, toClass: event.target.value }), style: { font: "12px system-ui", padding: 4, borderRadius: 6, border: "1px solid #dce2ee", maxWidth: "100%" } },
 					[row.name].concat((editInfo.options && editInfo.options[row.name]) || []).map((name) => React.createElement("option", { key: name, value: name }, name))))
 			) : null,
 			React.createElement("div", { style: { color: "#5b6577", marginTop: 6 } }, editNote)
@@ -706,26 +709,28 @@ export function DesignComponentNode(props) {
 		key: name + "-" + activeExample + "-" + JSON.stringify(effectiveTweaks),
 		props: Object.assign({}, examples[activeExample] || {}, tweakNames.length > 0 ? { __tweaks: effectiveTweaks } : {})
 	};
-	return React.createElement("div", { ref: frameBox.frame, style: frameBox.style },
-		React.createElement("div", { style: { ...chrome.head, flexWrap: "wrap", whiteSpace: "normal", flexShrink: 0 }, "data-design-head": "1" },
+	return React.createElement("div", { ref: frameBox.frame, style: frameBox.style, className: props.review ? undefined : "daw-artifact-frame", "data-editing": mode !== "view" || undefined },
+		React.createElement("div", { style: { ...chrome.head, padding: "3px 8px", borderBottom: 0, flexWrap: "var(--daw-frame-wrap, wrap)", whiteSpace: "normal", flexShrink: 0 }, "data-design-head": "1" },
 			React.createElement("span", { style: { fontWeight: 600 } }, title || name),
 			React.createElement("span", { style: chrome.tag }, "AI · 组件"),
 			React.createElement("span", { style: chrome.muted }, name),
-			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
-			React.createElement(DesignExport, { target: entry.key, exportRef, labels: exportLabels }),
-			typeof data.onEdit === "function" ? React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, (data.labels && data.labels.edit) || "编辑") : null,
-			React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "annotate" ? "view" : "annotate"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "annotate") }, mode === "annotate" ? "退出标注" : ((data.labels && data.labels.annotate) || "标注")),
-			React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "edit" ? "view" : "edit"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "edit") }, mode === "edit" ? "退出直接改" : ((data.labels && data.labels.editDirect) || "直接改")),
-			exampleCount > 1 ? React.createElement("span", { style: { display: "flex", gap: 4, marginLeft: "auto" } },
-				Array.from({ length: Math.min(exampleCount, 6) }, (_, index) => React.createElement("button", {
-					key: index,
-					onClick: (event) => { event.stopPropagation(); setActiveExample(index); },
-					className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(index === activeExample)
-				}, "例子 " + (index + 1)))
-			) : null
+			React.createElement("div", { className: "daw-artifact-actions" },
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
+				React.createElement(DesignExport, { target: entry.key, exportRef, labels: exportLabels }),
+				typeof data.onEdit === "function" ? React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, (data.labels && data.labels.edit) || "编辑") : null,
+				React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "annotate" ? "view" : "annotate"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "annotate") }, mode === "annotate" ? "退出标注" : ((data.labels && data.labels.annotate) || "标注")),
+				React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); setMode(mode === "edit" ? "view" : "edit"); }, className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(mode === "edit") }, mode === "edit" ? "退出直接改" : ((data.labels && data.labels.editDirect) || "直接改")),
+				exampleCount > 1 ? React.createElement("span", { style: { display: "flex", gap: 4, marginLeft: "auto" } },
+					Array.from({ length: Math.min(exampleCount, 6) }, (_, index) => React.createElement(controls.Button, {
+						key: index,
+						onClick: (event) => { event.stopPropagation(); setActiveExample(index); },
+						className: "daw-wb-btn", "data-variant": "ghost", "data-on": String(index === activeExample)
+					}, "例子 " + (index + 1)))
+				) : null
+			)
 		),
 		// tweaks 控件（§9.5）：number 出滑杆、select 出下拉；值即 __tweaks 传给组件
-		tweakNames.length > 0 ? React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, padding: "6px 10px", borderBottom: "1px solid var(--daw-border, #dce2ee)", fontSize: 11 } },
+		tweakNames.length > 0 ? React.createElement("div", { className: "daw-artifact-actions", style: { display: "flex", flexWrap: "wrap", gap: 8, padding: "6px 10px", borderBottom: "1px solid var(--daw-border, #dce2ee)", fontSize: 11 } },
 			tweakNames.slice(0, 8).map((key) => {
 				const spec = tweakSpec[key] || {};
 				const value = effectiveTweaks[key];
@@ -733,7 +738,7 @@ export function DesignComponentNode(props) {
 					const options = Array.isArray(spec.options) ? spec.options : [];
 					return React.createElement("label", { key: key, style: { display: "flex", alignItems: "center", gap: 4 } },
 						React.createElement("span", { style: chrome.muted }, key),
-						React.createElement("select", {
+						React.createElement(controls.Select, {
 							value: String(value),
 							onChange: (event) => setTweakValues((prev) => Object.assign({}, prev, { [key]: event.target.value })),
 							className: "daw-wb-btn", "data-variant": "ghost"
@@ -802,30 +807,32 @@ export function DesignArtboardNode(props) {
 		event.stopPropagation();
 		setMode((previous) => previous === next ? "view" : next);
 	}
-	const button = (label, key) => React.createElement("button", {
+	const button = (label, key) => React.createElement(controls.Button, {
 		type: "button", className: "daw-wb-btn", "data-variant": "tool",
 		"aria-pressed": mode === key, onClick: (event) => toggleMode(event, key)
 	}, label);
-	return React.createElement("div", { ref: frameBox.frame, style: frameBox.style },
+	return React.createElement("div", { ref: frameBox.frame, style: frameBox.style, className: props.review ? undefined : "daw-artifact-frame", "data-editing": mode !== "view" || undefined },
 		React.createElement("div", {
-			style: { ...chrome.head, cursor: props.review ? "default" : "grab", flexWrap: "wrap", whiteSpace: "normal", flexShrink: 0 },
+			style: { ...chrome.head, ...(props.review ? {} : { padding: "3px 8px", borderBottom: 0 }), cursor: props.review ? "default" : "grab", flexWrap: "var(--daw-frame-wrap, wrap)", whiteSpace: "normal", flexShrink: 0 },
 			"data-design-head": "1"
 		},
 			React.createElement("span", { style: { fontWeight: 650, flex: props.review ? "1 1 95px" : undefined, minWidth: 0, overflowWrap: "anywhere" } }, currentTitle),
 			props.review ? null : React.createElement("span", { style: chrome.tag }, "AI · 画板"),
 			React.createElement("span", { style: chrome.muted }, width === "mobile" ? "手机" : "桌面"),
 			!props.review && data.requirementId ? React.createElement("span", { style: chrome.muted }, "· 需求 " + String(data.requirementId).slice(0, 12)) : null,
-			!linked && typeof data.onEdit === "function" ? React.createElement("button", { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, labels.edit || "编辑") : null,
-			React.createElement("button", { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
-			React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels }),
-			React.createElement("div", { className: "daw-wb-board-tools", role: "group", "aria-label": labels.toolGroup || "画板工具" },
-				button(mode === "annotate" ? "退出标注" : (labels.annotate || "标注"), "annotate"),
-				button(mode === "edit" ? "退出直接改" : (labels.editDirect || "直接改"), "edit")),
-			trail.length > 0 ? React.createElement("button", { type: "button", onClick: (event) => {
-				event.stopPropagation();
-				setNavNote("");
-				setTrail((previous) => previous.slice(0, -1));
-			}, className: "daw-wb-btn", "data-variant": "ghost", title: "回到上一个画板" }, "← 返回 (" + trail.length + ")") : null
+			React.createElement("div", { className: "daw-artifact-actions" },
+				!linked && typeof data.onEdit === "function" ? React.createElement(controls.Button, { type: "button", onClick: (event) => { event.stopPropagation(); data.onEdit(); }, className: "daw-wb-btn", "data-variant": "ghost" }, labels.edit || "编辑") : null,
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn nodrag", onClick: (event) => { event.stopPropagation(); retryDesign(projectId, setRenderRevision); } }, "重新渲染"),
+				React.createElement(DesignExport, { target: current, exportRef, labels: exportLabels }),
+				React.createElement("div", { className: "daw-wb-board-tools", role: "group", "aria-label": labels.toolGroup || "画板工具" },
+					button(mode === "annotate" ? "退出标注" : (labels.annotate || "标注"), "annotate"),
+					button(mode === "edit" ? "退出直接改" : (labels.editDirect || "直接改"), "edit")),
+				trail.length > 0 ? React.createElement(controls.Button, { type: "button", onClick: (event) => {
+					event.stopPropagation();
+					setNavNote("");
+					setTrail((previous) => previous.slice(0, -1));
+				}, className: "daw-wb-btn", "data-variant": "ghost", title: "回到上一个画板" }, "← 返回 (" + trail.length + ")") : null
+			)
 		),
 		navNote ? React.createElement("div", { role: "status", style: { padding: "6px 10px", color: "var(--daw-warn, #b45309)", fontSize: 12 } }, navNote) : null,
 		React.createElement("div", {
@@ -934,9 +941,9 @@ export function DesignChatPreview(props) {
 
 	const scale = Math.min(1, availableWidth / PAGE_WIDTH[board.width === "mobile" ? "mobile" : "desktop"]);
 	const content = React.createElement("div", { ref: viewport, style: { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden" } },
-		props.fullscreen ? null : React.createElement("div", { style: { justifySelf: "end", padding: "6px 10px" } },
-			React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels })),
-		trail.length > 1 ? React.createElement("button", {
+		!props.fullscreen && !props.exportSlot ? React.createElement("div", { className: "daw-artifact-actions", style: { justifySelf: "end" } },
+			React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels })) : null,
+		trail.length > 1 ? React.createElement(controls.Button, {
 			type: "button", className: "daw-wb-btn", "data-variant": "ghost",
 			onClick: () => setTrail((previous) => previous.slice(0, -1))
 		}, props.backLabel || "返回上一屏") : null,
@@ -952,6 +959,7 @@ export function DesignChatPreview(props) {
 	return React.createElement(React.Fragment, null,
 		React.createElement("div", { ref: inlineStage }),
 		createPortal(content, stage),
+		!props.fullscreen && props.exportSlot ? createPortal(React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels }), props.exportSlot) : null,
 		React.createElement("dialog", {
 			ref: dialog, "aria-label": board.title || board.id,
 			onCancel: (event) => { event.preventDefault(); props.onCloseFullscreen?.(); },
@@ -960,26 +968,26 @@ export function DesignChatPreview(props) {
 			style: { width: "calc(100vw - 32px)", maxWidth: "none", height: "calc(100dvh - 32px)", maxHeight: "none", padding: 0, border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, background: "var(--daw-surface, #fff)", color: "var(--daw-text, #172033)" }
 		}, React.createElement("div", { style: { height: "100%", display: "flex", flexDirection: "column" } },
 			React.createElement("header", { style: { ...chrome.head, cursor: "default", flexShrink: 0, flexWrap: "wrap" } },
-				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => props.onCloseFullscreen?.() }, props.closeLabel || "关闭"),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => props.onCloseFullscreen?.() }, props.closeLabel || "关闭"),
 				React.createElement("strong", { style: { flex: "1 1 120px", minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" } }, board.title || board.id),
-				React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => setLocalRevision((value) => value + 1) }, "重新渲染"),
+				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", onClick: () => setLocalRevision((value) => value + 1) }, "重新渲染"),
 				React.createElement(DesignExport, { target: board.id, exportRef, labels: props.exportLabels }),
-				props.token ? React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "tool", "aria-pressed": marking, onClick: () => setMarking(!marking) }, t(marking ? "canvas.annotation.stop" : "canvas.annotation.start")) : null),
+				props.token ? React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "tool", "aria-pressed": marking, onClick: () => setMarking(!marking) }, t(marking ? "canvas.annotation.stop" : "canvas.annotation.start")) : null),
 			React.createElement("div", { ref: fullStage, className: "nowheel", style: { flex: 1, minHeight: 0, overflow: "auto", background: "#f5f6f8" } }),
 			(marking || draft || annotations.length > 0 || status) ? React.createElement("section", { className: "daw-chat-annotations", "aria-label": t("canvas.annotation.title") },
 				annotations.length > 0 ? React.createElement("ol", null, annotations.map((annotation, index) => React.createElement("li", { key: annotation.key },
 					React.createElement("div", null, React.createElement("strong", null, annotationLocation(annotation, t)), React.createElement("p", null, annotation.body)),
-					React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "quiet", "aria-label": t("canvas.annotation.removeNumber", { number: index + 1 }), disabled: sending, onClick: () => setAnnotations((previous) => previous.filter((item) => item.key !== annotation.key)) }, t("canvas.annotation.remove"))))) : null,
+					React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", "aria-label": t("canvas.annotation.removeNumber", { number: index + 1 }), disabled: sending, onClick: () => setAnnotations((previous) => previous.filter((item) => item.key !== annotation.key)) }, t("canvas.annotation.remove"))))) : null,
 				draft ? React.createElement("div", null,
 					React.createElement("strong", null, annotationLocation(draft, t)),
 					React.createElement("textarea", { key: draft.key, autoFocus: true, "aria-label": t("canvas.annotation.body"), placeholder: t("canvas.annotation.placeholder"), value: draft.body, maxLength: 1000, disabled: sending,
 						onChange: (event) => setDraft({ ...draft, body: event.target.value }) }),
 					React.createElement("div", { className: "daw-chat-annotation-actions" },
-						React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: !draftBody || sending, onClick: addAnnotation }, t("canvas.annotation.add")),
-						React.createElement("button", { type: "button", className: "daw-wb-btn", "data-variant": "quiet", disabled: sending, onClick: () => setDraft(null) }, t("canvas.annotation.cancel")))) :
+						React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: !draftBody || sending, onClick: addAnnotation }, t("canvas.annotation.add")),
+						React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", disabled: sending, onClick: () => setDraft(null) }, t("canvas.annotation.cancel")))) :
 					marking && !status ? React.createElement("p", null, pickMode ? t("canvas.annotation.pick") : t("canvas.annotation.limit", { count: COMMENT_BATCH_LIMIT })) : null,
 				React.createElement("div", { className: "daw-chat-annotation-actions" },
-					readyCount > 0 ? React.createElement("button", { type: "button", className: "daw-wb-btn", disabled: sending || !props.token, onClick: submitFeedback }, t("canvas.annotation.submit", { count: readyCount })) : null,
+					readyCount > 0 ? React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", disabled: sending || !props.token, onClick: submitFeedback }, t("canvas.annotation.submit", { count: readyCount })) : null,
 					React.createElement("span", { role: "status" }, status))
 			) : null
 		))
@@ -1103,164 +1111,114 @@ export function useDesignLive(projectId, token, options) {
  * 「保存」= POST /design/source（同源 token）。人保存 → 元素 userEdited → **之后 agent 写入被锁**，
  * 并在浮层里给一个「解锁让 AI 继续改」按钮（只有人点它才会解锁，agent 没有这条路径）。
  *
- * 渲染成 overlay 而不是 React 树：`client.design.js` 是独立 chunk，往 document.body 挂浮层最简单。
  */
 export async function openSourceEditor(el) {
-	const data = (el && el.data) || {};
-	const projectId = el && el.projectId ? el.projectId : "";
+	const { projectId = "", packId, token = "", data = {} } = el;
 	const kind = el.kind === "artboard" ? "artboard" : "component";
 	const id = kind === "artboard" ? data.artboardId : data.name;
-	const token = typeof el.token === "string" ? el.token : "";
 	const [entity, runtime] = await Promise.all([
-		loadEntity(projectId, kind, id, token, el.packId),
-		loadRuntimeText().catch(() => "")
+		loadEntity(projectId, kind, id, token, packId), loadRuntimeText().catch(() => "")
 	]);
-
-	const overlay = document.createElement("div");
-	overlay.style.cssText = "position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:20px";
-	const panel = document.createElement("div");
-	panel.style.cssText = "width:min(1280px,97vw);height:min(860px,94vh);background:#fff;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.35)";
-	const head = document.createElement("div");
-	head.style.cssText = "display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #dce2ee;font:13px system-ui";
-	const titleEl = document.createElement("b");
-	titleEl.textContent = (entity && entity.meta && entity.meta.title) || id;
-	const metaEl = document.createElement("span");
-	metaEl.style.color = "#8a93a6";
-	metaEl.textContent = id + ".tsx";
-	head.append(titleEl, metaEl);
-
-	const statusEl = document.createElement("span");
-	statusEl.style.cssText = "margin-left:12px;font:11px system-ui;color:#8a93a6";
-	head.appendChild(statusEl);
-
-	const unlockBtn = document.createElement("button");
-	unlockBtn.textContent = "解锁让 AI 继续改";
-	unlockBtn.style.cssText = "margin-left:auto;font:12px system-ui;padding:4px 10px;border-radius:6px;border:1px solid #dce2ee;background:#fff;cursor:pointer;display:none";
-	head.appendChild(unlockBtn);
-	const saveBtn = document.createElement("button");
-	saveBtn.textContent = "保存";
-	saveBtn.style.cssText = "font:12px system-ui;padding:4px 12px;border-radius:6px;border:1px solid #2563eb;background:#2563eb;color:#fff;cursor:pointer";
-	head.appendChild(saveBtn);
-	const close = document.createElement("button");
-	close.textContent = "关闭";
-	close.style.cssText = "font:12px system-ui;padding:4px 10px;border-radius:6px;border:1px solid #dce2ee;background:#fff;cursor:pointer";
-	close.onclick = () => overlay.remove();
-	head.appendChild(close);
-
-	const body = document.createElement("div");
-	body.style.cssText = "flex:1;display:flex;min-height:0";
-	const editorWrap = document.createElement("div");
-	editorWrap.style.cssText = "flex:1;display:flex;flex-direction:column;min-width:0;border-right:1px solid #dce2ee";
-	const textarea = document.createElement("textarea");
-	textarea.spellcheck = false;
-	textarea.value = entity ? entity.source : "";
-	textarea.style.cssText = "flex:1;width:100%;border:0;outline:none;resize:none;padding:14px;font:12px/1.6 ui-monospace,Consolas,monospace;background:#fbfcfe;color:#1e2430;tab-size:2";
-	editorWrap.appendChild(textarea);
-	const previewWrap = document.createElement("div");
-	previewWrap.style.cssText = "width:min(560px,46%);display:flex;flex-direction:column;min-width:0;background:#f6f8fb";
-	const previewFrame = document.createElement("iframe");
-	previewFrame.setAttribute("sandbox", "allow-scripts");
-	previewFrame.setAttribute("srcdoc", sandboxSrcdoc({ title: "源码预览" }));
-	previewFrame.style.cssText = "flex:1;width:100%;border:0;background:#fff";
-	previewWrap.appendChild(previewFrame);
-	body.append(editorWrap, previewWrap);
-	const errBar = document.createElement("div");
-	errBar.style.cssText = "display:none;padding:8px 12px;border-top:1px solid #fecaca;background:#fef2f2;color:#991b1b;font:11px/1.6 ui-monospace,Consolas,monospace;max-height:120px;overflow:auto;white-space:pre-wrap";
-	panel.append(head, body, errBar);
-	overlay.appendChild(panel);
-	document.body.appendChild(overlay);
-	overlay.addEventListener("click", (event) => { if (event.target === overlay) overlay.remove(); });
-
-	// 预览：先 init 沙箱，之后每次改动（防抖）就 POST 给宿主编译并渲染
-	let host = null;
-	let compiledNow = entity ? entity.compiledCode || "" : "";
-	try {
-		const pack = await loadPackText(entity?.packId || el.packId || data.packId);
-		host = createSandboxHost(previewFrame, { title: "源码预览" });
-		const info = await host.init({ runtime, styles: pack.styles, bundle: pack.bundle });
-		if (info?.ok === false || info?.timeout) throw new Error(info.error || "沙箱初始化失败");
-	} catch (error) {
-		host?.destroy();
-		host = null;
-		statusEl.textContent = "沙箱初始化失败：" + String(error && error.message || error);
+	const mount = document.body.appendChild(document.createElement("div"));
+	const root = createRoot(mount);
+	const trigger = document.activeElement;
+	function close() {
+		if (!mount.isConnected) return;
+		root.unmount();
+		mount.remove();
+		if (trigger?.isConnected) trigger.focus({ preventScroll: true });
 	}
+	root.render(<SourceEditor {...{ projectId, kind, id, token, entity, runtime, close }} packId={entity?.packId || packId || data.packId} />);
+	return { close };
+}
 
-	let timer = null;
-	let seq = 0;
-	async function recompileAndRender(source) {
-		const mine = ++seq;
-		saveBtn.disabled = true;
-		statusEl.textContent = "编译中…";
-		try {
-			const response = await fetch(API + "/design/compile", {
-				method: "POST",
-				headers: { "content-type": "application/json", "x-whales-token": token },
-				body: JSON.stringify({ projectId: projectId, kind: kind, name: kind === "component" ? id : undefined, artboardId: kind === "artboard" ? id : undefined, source: source })
-			});
-			const body = await response.json();
-			if (mine !== seq) return;
-			if (!body || body.code !== 200 || !body.data || body.data.compile && body.data.compile.ok === false) {
-				const errors = body && body.data && body.data.compile && body.data.compile.errors ? body.data.compile.errors : [];
-				errBar.style.display = "block";
-				errBar.textContent = errors.length > 0 ? errors.map((e) => e.message).join("\n") : String((body && body.msg) || "编译失败");
-				statusEl.textContent = "编译失败";
-				saveBtn.disabled = false;
-				return;
-			}
-			errBar.style.display = "none";
-			compiledNow = body.data.compiled || compiledNow;
-			statusEl.textContent = "编译通过";
-			saveBtn.disabled = false;
-			if (host !== null) await host.render({ name: id, code: compiledNow, props: (entity && entity.meta && entity.meta.examples && entity.meta.examples[0]) || {}, isBoard: kind === "artboard" });
-		} catch (error) {
-			if (mine !== seq) return;
-			errBar.style.display = "block";
-			errBar.textContent = "编译请求失败：" + String(error && error.message || error);
-			saveBtn.disabled = false;
+function SourceEditor({ projectId, kind, id, token, entity, runtime, packId, close }) {
+	const [source, setSource] = useState(entity?.source || "");
+	const [status, setStatus] = useState("");
+	const [error, setError] = useState("");
+	const [working, setWorking] = useState(false);
+	const [locked, setLocked] = useState(entity?.userEdited === true);
+	const [frame, setFrame] = useState(null);
+	const [submitting, setSubmitting] = useState(false);
+	const preview = useRef(null);
+	const timer = useRef(null);
+	const sequence = useRef(0);
+	const latestCode = useRef(entity?.compiledCode || "");
+	const title = entity?.meta?.title || id;
+	const frameDocument = useMemo(() => sandboxSrcdoc({ title: "源码预览" }), []);
+	const render = host => host.render({ name: id, code: latestCode.current, props: entity?.meta?.examples?.[0] || {}, isBoard: kind === "artboard" });
+	useEffect(() => {
+		if (!frame) return;
+		let live = true;
+		let host;
+		async function start() {
+			try {
+				const pack = await loadPackText(packId);
+				if (!live) return;
+				host = createSandboxHost(frame, { title: "源码预览" });
+				const info = await host.init({ runtime, styles: pack.styles, bundle: pack.bundle });
+				if (!live) return;
+				if (info?.ok === false || info?.timeout) throw new Error(info.error || "沙箱初始化失败");
+				preview.current = host;
+				if (latestCode.current) await render(host);
+			} catch (e) { if (live) setError("沙箱预览失败：" + e.message); }
 		}
+		start();
+		return () => { live = false; ++sequence.current; clearTimeout(timer.current); host?.destroy(); preview.current = null; };
+	}, [frame]);
+	async function request(endpoint, fields) {
+		const key = kind === "component" ? "name" : "artboardId";
+		const response = await fetch(API + "/design/" + endpoint, {
+			method: "POST", headers: { "content-type": "application/json", "x-whales-token": token },
+			body: JSON.stringify({ projectId, kind, [key]: id, ...fields })
+		});
+		const result = await response.json();
+		if (!response.ok || result.code !== 200 || !result.data) throw new Error(result.msg || "请求失败");
+		return result.data;
 	}
-	textarea.addEventListener("input", () => {
-		if (timer) clearTimeout(timer);
-		timer = setTimeout(() => recompileAndRender(textarea.value), 500);
-	});
-	saveBtn.onclick = async () => {
-		statusEl.textContent = "保存中…";
-		try {
-			const response = await fetch(API + "/design/source", {
-				method: "POST",
-				headers: { "content-type": "application/json", "x-whales-token": token },
-				body: JSON.stringify({ projectId: projectId, kind: kind, name: kind === "component" ? id : undefined, artboardId: kind === "artboard" ? id : undefined, source: textarea.value })
-			});
-			const body = await response.json();
-			if (body && body.code === 200 && body.data && body.data.written === true) {
-				statusEl.textContent = "已保存（agent 之后不能改这个了）";
-				// 人保存后立刻让缓存失效，画布上的预览才能拿到新内容（P2 审计 I4）
-				invalidateEntity(projectId, kind, id);
-				unlockBtn.style.display = "";
-			} else {
-				statusEl.textContent = "保存失败：" + String((body && body.msg) || "未知错误");
-			}
-		} catch (error) { statusEl.textContent = "保存失败：" + String(error && error.message || error); }
-	};
-	unlockBtn.onclick = async () => {
-		// 只有人能点这个按钮（同源 token）；解锁后 agent 可以再次写入
-		statusEl.textContent = "解锁中…";
-		try {
-			const response = await fetch(API + "/design/unlock", {
-				method: "POST",
-				headers: { "content-type": "application/json", "x-whales-token": token },
-				body: JSON.stringify({ projectId: projectId, kind: kind, name: kind === "component" ? id : undefined, artboardId: kind === "artboard" ? id : undefined })
-			});
-			const body = await response.json();
-			statusEl.textContent = body && body.code === 200 && body.data && body.data.unlocked ? "已解锁，AI 可以继续改" : "解锁失败：" + String((body && body.msg) || "");
-			unlockBtn.style.display = "none";
-		} catch (error) { statusEl.textContent = "解锁失败：" + String(error && error.message || error); }
-	};
-	if (entity && entity.userEdited === true) unlockBtn.style.display = "";
-	if (compiledNow !== "" && host !== null) {
-		try { await host.render({ name: id, code: compiledNow, props: (entity && entity.meta && entity.meta.examples && entity.meta.examples[0]) || {}, isBoard: kind === "artboard" }); } catch (error) { /* 首次预览失败不阻塞编辑 */ }
+	function edit(next) {
+		setSource(next);
+		const revision = ++sequence.current;
+		clearTimeout(timer.current);
+		setWorking(true);
+		setStatus("编译中…");
+		timer.current = setTimeout(async () => {
+			try {
+				const result = await request("compile", { source: next });
+				if (revision !== sequence.current) return;
+				if (result.compile?.ok === false) throw new Error(result.compile.errors?.map(e => e.message).join("\n") || "编译失败");
+				latestCode.current = result.compiled || latestCode.current;
+				setError("");
+				setStatus("编译通过");
+				if (preview.current) await render(preview.current);
+			} catch (e) { if (revision === sequence.current) { setStatus("编译失败"); setError(e.message); } }
+			finally { if (revision === sequence.current) setWorking(false); }
+		}, 500);
 	}
-	return { close: () => overlay.remove() };
+	async function update(unlock) {
+		setSubmitting(true);
+		setStatus(unlock ? "解锁中…" : "保存中…");
+		try {
+			const result = await request(unlock ? "unlock" : "source", unlock ? {} : { source });
+			if (!(unlock ? result.unlocked : result.written)) throw new Error("服务器未确认更改");
+			invalidateEntity(projectId, kind, id);
+			setLocked(!unlock);
+			setStatus(unlock ? "已解锁，AI 可以继续改" : "已保存（agent 之后不能改这个了）");
+		} catch (e) { setStatus((unlock ? "解锁失败：" : "保存失败：") + e.message); }
+		finally { setSubmitting(false); }
+	}
+	const content = <>
+		<header className="daw-source-head"><b>{title}</b><span>{id}.tsx</span><span role="status">{status}</span>
+			{locked && <controls.Button className="daw-wb-btn" disabled={working || submitting} onClick={() => update(true)}>解锁让 AI 继续改</controls.Button>}
+			<controls.Button className="daw-wb-btn" data-variant="primary" disabled={working || submitting} onClick={() => update(false)}>保存</controls.Button>
+			<controls.Button className="daw-wb-btn" onClick={close}>关闭</controls.Button></header>
+		<div className="daw-source-body"><textarea aria-label="源码" spellCheck={false} readOnly={submitting} value={source} onChange={e => edit(e.target.value)} />
+			<iframe ref={setFrame} title="源码预览" sandbox="allow-scripts" srcDoc={frameDocument} /></div>
+		{error && <pre role="alert">{error}</pre>}
+	</>;
+	const panelProps = { className: "daw-source-panel", "aria-label": title };
+	if (controls.DialogSurface) return <controls.DialogSurface maskClass="daw-wb-mask" panelProps={panelProps} onClose={close}>{content}</controls.DialogSurface>;
+	return <div className="daw-wb-mask" onClick={e => { if (e.target === e.currentTarget) close(); }} onKeyDown={e => { if (e.key === "Escape") close(); }}><section role="dialog" {...panelProps}>{content}</section></div>;
 }
 
 /** 给画布用的节点定义（client.js 的 nodeTypes 里注册）。 */

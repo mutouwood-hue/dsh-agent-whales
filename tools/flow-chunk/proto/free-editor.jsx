@@ -1,3 +1,4 @@
+import { controls } from "../ui/bindings.js";
 import React from "react";
 import { jsx, jsxs } from "react/jsx-runtime";
 import { FREE_LAYOUT, AUTO_LAYOUT, MIN_LAYER_SIZE, layerFrame, framesForLayers, freePageSize } from "../../../lib/prototype-layout.js";
@@ -8,7 +9,7 @@ const isComponentDrag = (event) => Array.from(event.dataTransfer?.types || []).i
 
 export function FreePalette({ components, onInsert }) {
 	return jsx("div", { className: "daw-proto-palette", children: Object.entries(components).map(([type, spec]) =>
-		jsxs("button", { type: "button", title: spec.label, draggable: true,
+		jsxs(controls.Button, { type: "button", title: spec.label, draggable: true,
 			onDragStart: (event) => { event.dataTransfer.setData(paletteType, type); event.dataTransfer.effectAllowed = "copy"; },
 			onClick: () => onInsert(type), children: [jsx("span", { children: spec.label }), jsx("span", { "aria-hidden": true, children: "⠿" })] }, type)) });
 }
@@ -39,7 +40,7 @@ export function LayerParameters({ selection, zone, width, labels, onUpdate }) {
 		] }) : null,
 		hasSlots ? jsxs("label", { className: "daw-proto-geometry", children: [
 			jsx("strong", { children: labels.containerLayout }),
-			jsx("select", { value: item.props.dshLayout === FREE_LAYOUT ? FREE_LAYOUT : AUTO_LAYOUT,
+			jsx(controls.Select, { value: item.props.dshLayout === FREE_LAYOUT ? FREE_LAYOUT : AUTO_LAYOUT,
 				onChange: (event) => onUpdate(item.props.id, { dshLayout: event.currentTarget.value }),
 				children: [jsx("option", { value: FREE_LAYOUT, children: labels.free }), jsx("option", { value: AUTO_LAYOUT, children: labels.auto })] })
 		] }) : null
@@ -127,10 +128,10 @@ export function FreeCanvas({ Frame, pack, data, width, pageWidth, projectCompone
 			jsx("div", { className: "daw-proto-paper", children:
 				jsx(Frame, { pack, data, width, scale, maxHeight: Infinity, projectComponents, interaction }) }) }),
 		jsxs("div", { className: "daw-proto-free-view-controls", children: [
-			jsx("button", { type: "button", title: labels.zoomOut, "aria-label": labels.zoomOut, disabled: scale <= .12,
+			jsx(controls.Button, { type: "button", title: labels.zoomOut, "aria-label": labels.zoomOut, disabled: scale <= .12,
 				onClick: () => setZoom(Math.max(.12, scale - .1)), children: "−" }),
-			jsx("button", { type: "button", title: labels.fit, onClick: () => setZoom(null), children: Math.round(scale * 100) + "%" }),
-			jsx("button", { type: "button", title: labels.zoomIn, "aria-label": labels.zoomIn, disabled: scale >= 2,
+			jsx(controls.Button, { type: "button", title: labels.fit, onClick: () => setZoom(null), children: Math.round(scale * 100) + "%" }),
+			jsx(controls.Button, { type: "button", title: labels.zoomIn, "aria-label": labels.zoomIn, disabled: scale >= 2,
 				onClick: () => setZoom(Math.min(2, scale + .1)), children: "+" })
 		] })
 	] });

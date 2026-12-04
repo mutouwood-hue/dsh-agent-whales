@@ -2251,6 +2251,19 @@ describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
 });
 
 describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
+  test("历史目录使用宿主缓存的最新对话标题", async () => {
+    const header = { id: "session-renamed", title: "旧标题" };
+    const h = m6Harness({
+      sessionPersistence: { list: async () => [{ header }] },
+      sessionProjectionCache: {
+        cachedSnapshot: (entry, keys) => entry.id === header.id && keys.includes("title")
+          ? { values: { title: { title: "新标题" } } } : undefined
+      }
+    });
+    const result = await h.call("GET", "/agent-whales/api/sessions?include=history");
+    assert.equal(result.body.data.sessions.find(row => row.sessionId === header.id).title, "新标题");
+  });
+
   test("合并对话可以列出并加入只在持久化目录里的历史会话", async () => {
     const archive = { header: { id: "session-detached", title: "预算沟通" } };
     let listCalls = 0;

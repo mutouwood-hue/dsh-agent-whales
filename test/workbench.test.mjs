@@ -925,8 +925,14 @@ test("A1：从画布工具栏打开或取消「合并对话」", async () => {
     if (target === "/sessions") return ok({ source: "host", sessions: [{ sessionId: "s1", title: "Agent 甲", running: true }] });
     if (target === "/sessions?include=history") return ok({ sessions: [
       { sessionId: "s2", title: "历史乙", archived: true, live: false },
-      { sessionId: "occupied", title: "其他项目会话" }
+      { sessionId: "host-only", title: "host-only" },
+      { sessionId: "cold", title: "" },
+      { sessionId: "occupied", title: "其他项目会话" },
+      ...Array.from({ length: 45 }, (_, index) => ({ sessionId: "known-" + index, title: "历史记录 " + index })),
+      { sessionId: "offscreen", title: "" }
     ] });
+    if (target === "/sessions/offscreen/messages?view=title") return ok({ title: "Mobile 交付评审" });
+    if (target === "/sessions/cold/messages?view=title") return ok({ title: "从日志找回的标题" });
     if (target === "/activity") return ok({ at: Date.now(), active: {} });
     if (target.startsWith("/canvas")) return ok({ rev: 1, nodes: [] });
     if (target.startsWith("/inbox")) return ok({ groups: [] });
@@ -980,9 +986,30 @@ test("A1：从画布工具栏打开或取消「合并对话」", async () => {
     view.rerender();
     assert.match(texts(modalsIn(view.tree)[0]), /历史乙已归档/);
     assert.match(texts(modalsIn(view.tree)[0]), /仅在宿主目录的会话/);
+    await view.settle(10);
+    view.rerender();
+    assert.match(texts(modalsIn(view.tree)[0]), /从日志找回的标题/);
+    assert.doesNotMatch(texts(modalsIn(view.tree)[0]), /host-only|cold/);
     const unavailable = [];
     collect(modalsIn(view.tree)[0], unavailable, (n) => n.type === "button" && texts(n) === "加入画布" && n.props.disabled);
     assert.equal(unavailable.length, 1, "已在其他项目里的会话不可再次加入");
+    const search = (value) => {
+      const fields = [];
+      collect(modalsIn(view.tree)[0], fields, (node) => node.type === "input" && node.props.type === "search");
+      fields[0].props.onChange({ target: { value } });
+      view.rerender();
+    };
+    assert.doesNotMatch(texts(modalsIn(view.tree)[0]), /Mobile 交付评审/);
+    search("交付  moBIle ");
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await view.settle(5);
+    assert.match(texts(modalsIn(view.tree)[0]), /Mobile 交付评审/);
+    assert.doesNotMatch(texts(modalsIn(view.tree)[0]), /历史记录|历史乙/);
+    search("不存在的标题");
+    assert.match(texts(modalsIn(view.tree)[0]), /没有匹配的对话/);
+    search("   ");
+    assert.match(texts(modalsIn(view.tree)[0]), /仅在宿主目录的会话/);
+    search("历史乙");
     const choices = [];
     collect(modalsIn(view.tree)[0], choices, (n) => n.type === "div" && n.props.className === "daw-wb-todo");
     const join = [];

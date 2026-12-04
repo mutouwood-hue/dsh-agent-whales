@@ -194,6 +194,28 @@ test("Composer 卡：用户点「发送」才提交；空草稿 / 发送中按�
   });
 });
 
+test("原型协作可在用户点击发送时附上原稿定位，并在发送后登记候选稿", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const { plugin } = loadPlugin({ react: shim });
+  installDocumentStub();
+  const { log, actions } = fakeActions();
+  let registered = false;
+  await withFetch(() => ok({ rows: [] }), async () => {
+    const view = mount(plugin.__test.WbSessionComposer, {
+      t: KEY, sessionId: "s1", inputActions: actions, wbExpectedSessionId: "s1",
+      wbPrepareMessage(text) {
+        return { body: text + "（原稿 main）", onSent() { registered = true; } };
+      }
+    });
+    byTag(view.tree, "textarea")[0].props.onChange({ target: { value: "缩短说明" } });
+    view.rerender();
+    assert.equal(registered, false);
+    buttonByText(view.tree, "chat.send").props.onClick();
+    assert.deepEqual(log, [["setDraft", "缩短说明（原稿 main）"], ["submit"]]);
+    assert.equal(registered, true);
+  });
+});
+
 // ── 画布 Composer：主对话在问你（真机反馈 2026-11-18）────────────────────────
 
 test("提问归一 + 回答批次：口径对齐官方提问卡", () => {

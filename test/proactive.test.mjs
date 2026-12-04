@@ -357,6 +357,12 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		assert.equal(next.projectId, original.projectId);
 		assert.deepEqual(next.artifacts.map((artifact) => artifact.kind).sort(), ["design", "history", "prd", "technical"]);
 		const prd = next.artifacts.find((artifact) => artifact.kind === "prd");
+		const tech = next.artifacts.find((artifact) => artifact.kind === "technical");
+		const technicalSnapshot = (delivery) => app.request("/design/delivery?sessionId=session-a&callId=" + encodeURIComponent(delivery.callId), undefined, app.token);
+		assert.equal(next.technicalDeliveries[7].id, tech.id);
+		assert.deepEqual((await technicalSnapshot(next.technicalDeliveries[7])).data, {
+			type: "technical", projectId: next.projectId, id: tech.id, title: tech.title, markdown: tech.markdown
+		});
 		const writePrompt = app.calls[1].messages[0].content[0].text;
 		assert.match(writePrompt, /给定条件 \/ 当用户操作 \/ 则系统表现/);
 		assert.match(writePrompt, /沿着一个关键执行路径/);
@@ -384,9 +390,12 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		app.events.push(user(11, "补交接口的技术方案更新：幂等键保留 24 小时。"), assistant(12, "数据库按幂等键保留 24 小时。"));
 		app.reply({ technical: { existingId: previousTechnical.id, title: "补交接口更新", markdown: "幂等键保留 24 小时。", sourceMessageIds: ["m11"] } });
 		app.finish(close(13));
-		const updated = (await app.settled()).artifacts.filter((artifact) => artifact.kind === "technical");
+		const revised = await app.settled();
+		const updated = revised.artifacts.filter((artifact) => artifact.kind === "technical");
 		assert.deepEqual(updated.map((artifact) => artifact.id), [previousTechnical.id]);
 		assert.match(updated[0].markdown, /24 小时/);
+		assert.equal((await technicalSnapshot(revised.technicalDeliveries[13])).data.markdown, updated[0].markdown);
+		assert.equal((await technicalSnapshot(revised.technicalDeliveries[7])).data.markdown, tech.markdown);
 		const technicalPrompt = app.calls[2].messages[0].content[0].text;
 		assert.match(technicalPrompt, /^## technical$/m);
 		assert.doesNotMatch(technicalPrompt, /^## (prd|design)$/m);

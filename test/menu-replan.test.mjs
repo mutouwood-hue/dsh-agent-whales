@@ -91,13 +91,16 @@ test("待办与设置迁到工作台顶栏，返回对话保留一个入口", as
   } finally { c.restore(); }
 });
 
-test("顶栏显示当前待办或设置入口的选中状态", async () => {
-  for (const [kind, want] of [["inbox", "nav.inbox"], ["settings", "nav.settings"]]) {
-    const c = await mountWith("WbTopbar", { route: { kind } });
+test("顶栏的待办入口公告弹窗状态，设置入口保留当前页面状态", async () => {
+  for (const open of [false, true]) {
+    const c = await mountWith("WbTopbar", { route: { kind: "settings" }, inboxOpen: open });
     try {
-      const current = byClass(c.view.tree, "daw-wb-btn").filter((n) => n.props["aria-current"] === "page");
-      assert.equal(current.length, 1, kind);
-      assert.equal(texts(current[0]), KEY(want));
+      const buttons = byClass(c.view.tree, "daw-wb-btn");
+      const inbox = buttons.find(n => n.props["aria-haspopup"] === "dialog");
+      assert.equal(inbox.props["aria-expanded"], open);
+      const current = buttons.filter(n => n.props["aria-current"] === "page");
+      assert.equal(current.length, 1);
+      assert.match(texts(current[0]), /nav.settings|设置/);
     } finally { c.restore(); }
   }
 });

@@ -19,6 +19,7 @@ function rebuild() {
 	if (!existsSync(buildDir)) return { skipped: true, reason: "没装 flow-chunk 的构建依赖（esbuild）" };
 	try {
 		// build-proto 先生成 build-design 共用的 shadcn CSS。
+		execFileSync(process.execPath, [join(flowDir, "build-ui.mjs")], { cwd: flowDir, stdio: "pipe", timeout: 240000 });
 		execFileSync(process.execPath, [join(flowDir, "build-proto.mjs")], { cwd: flowDir, stdio: "pipe", timeout: 240000 });
 		execFileSync(process.execPath, [join(flowDir, "build-design.mjs")], { cwd: flowDir, stdio: "pipe", timeout: 240000 });
 		return { skipped: false };
@@ -27,8 +28,8 @@ function rebuild() {
 	}
 }
 
-test("构建产物与源码同步：重跑 build-design / build-proto 后，lib/client.*.js 逐字节不变", () => {
-	const targets = ["lib/client.design.js", "lib/client.sandbox-runtime.js", "lib/client.proto.js", "lib/client.puck.js", "lib/design/shadcn-export.json"];
+test("构建产物与源码同步：重跑 build-ui / build-design / build-proto 后，lib/client.*.js 逐字节不变", () => {
+	const targets = ["lib/client.ui.js", "lib/client.design.js", "lib/client.sandbox-runtime.js", "lib/client.proto.js", "lib/client.puck.js", "lib/design/shadcn-export.json"];
 	const before = new Map();
 	for (const file of targets) {
 		const full = join(pluginDir, file);

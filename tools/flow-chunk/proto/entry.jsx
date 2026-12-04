@@ -1,3 +1,5 @@
+import { controls } from "../ui/bindings.js";
+export { setWhalesControls } from "../ui/bindings.js";
 /**
  * lib/client.proto.js 的入口：原型帧（Puck，MIT）+ 组件库节点 + 编辑浮层 + 内置 shadcn 风格组件包。
  *
@@ -395,13 +397,13 @@ export function PrototypeNode(props) {
 		return () => observer.disconnect();
 	}, [props?.fit, pack]);
 	const scale = props?.fit ? Math.min(1, availableWidth / (d.puck?.root?.props?.dshLayout === FREE_LAYOUT ? freePageSize(d.puck, PAGE_WIDTH[d.width] || PAGE_WIDTH.desktop).width : (PAGE_WIDTH[d.width] || PAGE_WIDTH.desktop))) : d.width === "mobile" ? 0.62 : 0.42;
-	return jsxs("div", { className: "daw-proto-node", style: chrome.card, children: [
-		jsxs("div", { className: "daw-proto-head", style: chrome.head, children: [
+	return jsxs("div", { className: "daw-proto-node" + (props?.readOnly ? "" : " daw-artifact-frame"), style: props?.readOnly ? chrome.card : { ...chrome.card, borderColor: "var(--daw-frame-line)", borderRadius: 6, background: "var(--daw-frame-fill)", boxShadow: "none" }, children: [
+		jsxs("div", { className: "daw-proto-head", style: props?.readOnly ? chrome.head : { ...chrome.head, padding: "3px 8px", borderBottom: 0 }, children: [
 			jsx("span", { children: "▣" }),
 			jsx("b", { style: { overflow: "hidden", textOverflow: "ellipsis", maxWidth: 220 }, children: d.title || "原型" }),
 			d.ai ? jsx("span", { style: chrome.tag, children: "AI" }) : null,
 			jsx("span", { style: Object.assign({ flex: 1 }, chrome.muted), children: (d.packMeta && d.packMeta.name) || "" }),
-			props?.readOnly ? null : jsx("button", { type: "button", className: "nodrag", style: chrome.btn, onClick: () => d.onEdit && d.onEdit(), children: labels.edit || "编辑" })
+			props?.readOnly ? null : jsx(controls.Button, { type: "button", className: "daw-artifact-actions nodrag", style: chrome.btn, onClick: () => d.onEdit && d.onEdit(), children: labels.edit || "编辑" })
 		] }),
 		pack
 			? jsx("div", { ref: props?.fit ? viewport : undefined, style: props?.fit ? { display: "grid", justifyItems: "center", minWidth: 0, overflow: "hidden" } : undefined,
@@ -420,7 +422,7 @@ export function LibraryNode(props) {
 	return jsxs("div", { className: "daw-proto-node", style: Object.assign({ width: 260 }, chrome.card), children: [
 		jsxs("div", { className: "daw-proto-head", style: chrome.head, children: [jsx("span", { children: "◫" }), jsx("b", { children: labels.title || "组件库" }), jsx("span", { style: Object.assign({ flex: 1, textAlign: "right" }, chrome.muted), children: d.usedBy ? (labels.usedBy || "") + d.usedBy : "" })] }),
 		jsxs("div", { style: { padding: 10, display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }, children: [
-			jsx("select", {
+			jsx(controls.Select, {
 				className: "nodrag",
 				value: (d.packMeta && d.packMeta.id) || "shadcn",
 				onChange: (event) => d.onSwitch && d.onSwitch(event.target.value),
@@ -479,8 +481,8 @@ function CandidatePreview({ candidate, pack, projectComponents, labels, onApply,
 	}, children: [
 		jsxs("header", { className: "daw-proto-candidate-bar", children: [
 			jsx("strong", { children: labels.candidate }),
-			jsx("button", { type: "button", onClick: onBack, autoFocus: true, children: labels.original }),
-			jsx("button", { type: "button", className: "daw-proto-accent", onClick: onApply, children: labels.apply })
+			jsx(controls.Button, { type: "button", onClick: onBack, autoFocus: true, children: labels.original }),
+			jsx(controls.Button, { type: "button", className: "daw-proto-accent", onClick: onApply, children: labels.apply })
 		] }),
 		jsx("div", { className: "daw-proto-candidate-page", ref: available, children:
 			jsx(PrototypeFrame, { pack, projectComponents, data: candidate.data.puck, width, scale, maxHeight: Infinity }) })
@@ -595,9 +597,9 @@ function PrototypeWorkspaceLayout({ children }) {
 					event.preventDefault();
 					chooseTab(event.key === "Home" ? "components" : event.key === "End" ? "layers" : tab === "components" ? "layers" : "components");
 				}, children: [["components", text.blocks, componentsTab], ["layers", text.layers, layersTab]].map(([id, title, ref]) =>
-					jsx("button", { type: "button", id: tabsId + id, ref, role: "tab", "aria-selected": tab === id, tabIndex: tab === id ? 0 : -1,
+					jsx(controls.Button, { type: "button", id: tabsId + id, ref, role: "tab", "aria-selected": tab === id, tabIndex: tab === id ? 0 : -1,
 						"aria-controls": tabsId + "-panel", onClick: () => setTab(id), children: title }, id)) }),
-				jsx("button", { type: "button", className: "daw-proto-narrow-close", "aria-label": text.close, onClick: () => setDrawer(""), children: "×" })
+				jsx(controls.Button, { type: "button", className: "daw-proto-narrow-close", "aria-label": text.close, onClick: () => setDrawer(""), children: "×" })
 			] }),
 			jsx("div", { className: "daw-proto-library-body", id: tabsId + "-panel", role: "tabpanel", "aria-labelledby": tabsId + tab,
 				children: tab === "components" ? (isFree
@@ -606,11 +608,11 @@ function PrototypeWorkspaceLayout({ children }) {
 		] }),
 		jsxs("section", { className: "daw-proto-stage", "aria-label": text.stage, children: [
 			jsxs("div", { className: "daw-proto-stage-tools", inert: candidate ? "" : undefined, children: [
-				jsx("button", { type: "button", className: "daw-proto-drawer-toggle", "aria-expanded": drawer === "library", onClick: () => setDrawer(drawer === "library" ? "" : "library"), children: text.library }),
-				jsx("button", { type: "button", className: "daw-proto-drawer-toggle", "aria-expanded": drawer === "inspector", onClick: () => setDrawer(drawer === "inspector" ? "" : "inspector"), children: text.fields }),
-				!isFree ? jsx("button", { type: "button", onClick: convertToFree, children: text.convert }) : null,
-				jsx("button", { type: "button", className: "daw-proto-history", "aria-label": text.undo, title: text.undo, disabled: !history.hasPast, onClick: history.back, children: "↶" }),
-				jsx("button", { type: "button", className: "daw-proto-history", "aria-label": text.redo, title: text.redo, disabled: !history.hasFuture, onClick: history.forward, children: "↷" })
+				jsx(controls.Button, { type: "button", className: "daw-proto-drawer-toggle", "aria-expanded": drawer === "library", onClick: () => setDrawer(drawer === "library" ? "" : "library"), children: text.library }),
+				jsx(controls.Button, { type: "button", className: "daw-proto-drawer-toggle", "aria-expanded": drawer === "inspector", onClick: () => setDrawer(drawer === "inspector" ? "" : "inspector"), children: text.fields }),
+				!isFree ? jsx(controls.Button, { type: "button", onClick: convertToFree, children: text.convert }) : null,
+				jsx(controls.Button, { type: "button", className: "daw-proto-history", "aria-label": text.undo, title: text.undo, disabled: !history.hasPast, onClick: history.back, children: "↶" }),
+				jsx(controls.Button, { type: "button", className: "daw-proto-history", "aria-label": text.redo, title: text.redo, disabled: !history.hasFuture, onClick: history.forward, children: "↷" })
 			] }),
 			isFree ? jsx("div", { className: "daw-proto-free-stage", inert: candidate ? "" : undefined, children:
 				jsx(FreeCanvas, { Frame: PrototypeFrame, pack, data, width, pageWidth, projectComponents, labels: text, selectedId,
@@ -622,7 +624,7 @@ function PrototypeWorkspaceLayout({ children }) {
 				setCandidate(null);
 			} }) : null,
 			renderChat ? jsxs("div", { className: "daw-proto-dock", "data-open": chatOpen, hidden: Boolean(candidate), children: [
-				jsx("button", { className: "daw-proto-dock-trigger", type: "button", "aria-expanded": chatOpen, "aria-controls": chatId, onClick: dockClick, children:
+				jsx(controls.Button, { className: "daw-proto-dock-trigger", type: "button", "aria-expanded": chatOpen, "aria-controls": chatId, onClick: dockClick, children:
 					jsxs(React.Fragment, { children: [jsx("span", { "aria-hidden": true, children: "✦" }), text.chat, scope ? jsx("small", { children: scope.name || scope.title }) : null] }) }),
 				chatMounted ? jsx("div", { className: "daw-proto-dock-chat", id: chatId, hidden: !chatOpen, children: renderChat({
 					scope, onClose: closeChat, onPreview: (draft, base) => {
@@ -636,7 +638,7 @@ function PrototypeWorkspaceLayout({ children }) {
 		jsxs("aside", { className: "daw-proto-inspector", "aria-label": text.fields, inert: candidate ? "" : undefined, children: [
 			jsxs("header", { className: "daw-proto-panel-head", children: [
 				jsxs("div", { children: [jsx("strong", { children: text.fields }), jsx("small", { children: scope?.title || text.page })] }),
-				jsx("button", { type: "button", className: "daw-proto-narrow-close", "aria-label": text.close, onClick: () => setDrawer(""), children: "×" })
+				jsx(controls.Button, { type: "button", className: "daw-proto-narrow-close", "aria-label": text.close, onClick: () => setDrawer(""), children: "×" })
 			] }),
 			jsxs("div", { className: "daw-proto-inspector-body", children: [
 				selection ? jsx(LayerParameters, { selection, zone: selector.zone || rootZone, width: selection.width, labels: text, onUpdate: updateLayer }) : null,
@@ -711,14 +713,14 @@ export function PrototypeEditor({ Puck, usePuck, title, width, packMeta, project
 	}, children: [
 		jsx("style", { children: EDITOR_CSS }),
 		jsxs("header", { className: "daw-proto-workspace-bar", children: [
-			jsx("button", { type: "button", className: "daw-proto-workspace-back", onClick: () => leave(), children: text.back || "← 返回画布" }),
+			jsx(controls.Button, { type: "button", className: "daw-proto-workspace-back", onClick: () => leave(), children: text.back || "← 返回画布" }),
 			jsxs("div", { className: "daw-proto-workspace-title", children: [
 				jsx("h2", { children: title || text.prototype || "原型帧" }),
 				jsx("span", { children: packMeta?.name || pack?.name })
 			] }),
 			jsx("span", { className: "daw-proto-workspace-status", role: feedback?.error ? "alert" : "status", "data-error": feedback?.error || undefined,
 				children: feedback?.busy || feedback?.error ? feedback.message : dirty ? (text.dirty || "未保存") : feedback?.message }),
-			jsx("button", { type: "button", className: "daw-proto-workspace-save", disabled: !config || feedback?.busy, onClick: () => save(latest.current), children: saveLabel })
+			jsx(controls.Button, { type: "button", className: "daw-proto-workspace-save", disabled: !config || feedback?.busy, onClick: () => save(latest.current), children: saveLabel })
 		] }),
 		jsx("div", { className: "daw-proto-workspace-body", children:
 			jsx("div", { className: "daw-proto-workspace-puck", children:

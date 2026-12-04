@@ -1,3 +1,5 @@
+import { controls } from "../ui/bindings.js";
+export { setWhalesControls } from "../ui/bindings.js";
 /**
  * lib/client.view.js 的入口：show_view 卡片节点 + 侧聊节点（2026-11-18）。
  *
@@ -294,7 +296,7 @@ export function SideNode(props) {
 				jsx("span", { children: "✦" }),
 				jsx("b", { style: { overflow: "hidden", textOverflow: "ellipsis", maxWidth: 170 }, children: d.title || labels.title || "侧聊" }),
 				jsx("span", { style: Object.assign({ flex: 1 }, chrome.muted), children: labels.readonly || "只读 · 不动原对话" }),
-				d.onRemove ? jsx("button", { type: "button", className: "nodrag", style: chrome.btn, title: labels.remove || "删除侧聊", onClick: () => d.onRemove(), children: "✕" }) : null
+				d.onRemove ? jsx(controls.Button, { type: "button", className: "nodrag", style: chrome.btn, title: labels.remove || "删除侧聊", onClick: () => d.onRemove(), children: "✕" }) : null
 			] }),
 			jsx("div", { style: { padding: "6px 10px", display: "flex", flexWrap: "wrap", gap: 4, borderBottom: "1px solid var(--daw-border, #dce2ee)" }, children:
 				sources.length === 0
@@ -306,7 +308,7 @@ export function SideNode(props) {
 				...entries.map((entry) => jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 4 }, children: [
 					jsx("div", { style: { alignSelf: "flex-end", maxWidth: "88%", padding: "6px 10px", borderRadius: 10, background: "var(--daw-brand, #3b55f0)", color: "#fff", whiteSpace: "pre-wrap", wordBreak: "break-word" }, children: entry.question }),
 					entry.status === "answering"
-						? jsxs("div", { style: chrome.muted, children: [labels.thinking || "思考中…", " ", d.onCancel ? jsx("button", { type: "button", className: "nodrag", style: chrome.btn, onClick: () => d.onCancel(entry.id), children: labels.cancel || "取消" }) : null] })
+						? jsxs("div", { style: chrome.muted, children: [labels.thinking || "思考中…", " ", d.onCancel ? jsx(controls.Button, { type: "button", className: "nodrag", style: chrome.btn, onClick: () => d.onCancel(entry.id), children: labels.cancel || "取消" }) : null] })
 						: entry.status === "cancelled"
 							? jsx("div", { style: chrome.muted, children: labels.cancelled || "已取消" })
 							: entry.status === "failed"
@@ -324,7 +326,7 @@ export function SideNode(props) {
 					onCompositionEnd: () => { composing.current = false; },
 					onKeyDown: (event) => { if (event.key === "Enter" && !event.shiftKey && !composing.current && !(event.nativeEvent && event.nativeEvent.isComposing)) { event.preventDefault(); send(); } }
 				}),
-				jsx("button", { type: "button", className: "nodrag", disabled, onClick: send, style: Object.assign({}, chrome.btn, { alignSelf: "flex-end", opacity: disabled ? 0.5 : 1 }), children: labels.send || "发送" })
+				jsx(controls.Button, { type: "button", className: "nodrag", disabled, onClick: send, style: Object.assign({}, chrome.btn, { alignSelf: "flex-end", opacity: disabled ? 0.5 : 1 }), children: labels.send || "发送" })
 			] })
 		]
 	});
