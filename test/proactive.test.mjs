@@ -581,6 +581,9 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		const repeated = await post(url, { ...input, action: "confirm", digest: preview.digest, expectedRevision: preview.revision });
 		assert.equal(repeated.version, 1);
 		const reqId = repeated.reqId;
+		const reopened = await post(url);
+		assert.deepEqual(reopened.bindings["session-a"], { reqId, version: 1 });
+		assert.equal(reopened.bindings["session-new"], undefined);
 		const actor = { id: "session-new", status: "running", session: { id: "session-new", events: [] }, followup: (message) => delivered.push(message.content[0].text) };
 		agents.set(actor.id, actor);
 		await post(project + "/members", { sessionId: actor.id });

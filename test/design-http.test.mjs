@@ -377,6 +377,27 @@ test("PRD 的 Markdown、工作区文件与 Notion 来源共用需求，旧回�
 	await assert.rejects(tool.execute({ action: "update", reqId: id, prd: { file: "../private.md" } }, { agent }), /无法读取 PRD 文件/);
 }));
 
+test("仅有文件 PRD 的需求也能预览和绑定开发依据，原对话读取确认时的文本", () => withApp(async ({ app, token, projectId, dir }) => {
+	const agent = { id: "session-a" };
+	const file = join(dir, "basis.md");
+	writeFileSync(file, "# 已确认的模板迁移规则");
+	const { requirement } = await app.tools.whales_requirement.execute({
+		action: "create", title: "模板迁移", prd: { file }
+	}, { agent, callId: "basis-file" });
+	const url = "/projects/" + projectId + "/development-basis";
+	const catalog = (await app.call("GET", url, undefined, token)).body.data;
+	assert.equal(catalog.requirements.find(r => r.reqId === requirement.reqId).prdRevision, 1);
+	const input = { reqId: requirement.reqId, sources: [], sessionId: agent.id };
+	const preview = (await app.call("POST", url, { ...input, action: "preview" }, token)).body.data;
+	assert.equal(preview.prd.markdown, "# 已确认的模板迁移规则");
+	const result = (await app.call("POST", url, { ...input, action: "confirm", digest: preview.digest, expectedRevision: preview.revision }, token)).body.data;
+	writeFileSync(file, "# 下一版草稿");
+	const bound = (await app.call("GET", url, undefined, token)).body.data.bindings[agent.id];
+	assert.deepEqual(bound, { reqId: requirement.reqId, version: result.version });
+	const material = await app.tools.whales_requirement.execute({ action: "basis_get" }, { agent });
+	assert.equal(material.prd.markdown, preview.prd.markdown);
+}));
+
 test("普通对话首次发布 PRD 时就地建立项目", () => withApp(async ({ app, projectId }) => {
 	const agent = { id: "new-prd-conversation" };
 	const first = await app.tools.whales_requirement.execute({
