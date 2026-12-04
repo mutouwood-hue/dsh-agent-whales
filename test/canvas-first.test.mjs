@@ -686,3 +686,61 @@ test("布局：Agent 列行距不小于卡高（真机曾两两叠 10px），且
     assert.equal(agents[i].y - agents[i - 1].y, 168, "与占位节点 / MCP 列的 168 行距一致");
   }
 });
+
+test("项目待办只展示主对话的提问，能直接提交并在另一入口回答后同步移除", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const loaded = flowLoadPlugin(shim);
+  installDocumentStub();
+  const api = loaded.plugin.__test;
+  const main = "session-main";
+  const pending = fakeQuestion({ sessionId: main, key: "question:session-main:call-1" });
+  const statuses = new Map([[main, { pendingInteraction: pending }], ["other", {
+    pendingInteraction: fakeQuestion({ questions: [{ question: "别的会话的问题" }] })
+  }]]);
+  let logged = { callId: pending.callId, questions: pending.questions };
+  const handle = path => path.startsWith("/sessions/session-main/messages")
+    ? ok({ sessionId: main, rows: [{ role: "assistant", text: "普通聊天里的问句？" }], question: logged })
+    : canvasFetch(path);
+  await withFetch(handle, async () => {
+    const opened = [];
+    const view = await flowMount(mount, api, { t: KEY, projectId: "p1", useSessionStatus: select => select(statuses),
+      onOpenSession: id => opened.push(id) }, loaded);
+    try {
+      const inbox = () => byTag(view.view.tree, "button").find(b => texts(b).startsWith("[nav.inbox]"));
+      const modal = () => byTag(view.view.tree, "div").find(n => n.props.role === "dialog");
+      assert.match(texts(inbox()), /chat.question.status/);
+      inbox().props.onClick();
+      await view.settle();
+      assert.match(texts(modal()), /画哪个页面/);
+      assert.doesNotMatch(texts(modal()), /别的会话的问题|普通聊天里的问句|inbox.empty/);
+      byTag(modal(), "input")[0].props.onChange({ target: { value: "先做详情页" } });
+      view.rerender();
+      const submit = buttonByText(modal(), "chat.question.submit");
+      submit.props.onClick();
+      submit.props.onClick();
+      await view.settle();
+      assert.deepEqual(pending.answered, [{ answers: [{ id: "page", selected: [], custom: "先做详情页" }] }]);
+      statuses.delete(main);
+      view.rerender();
+      assert.match(texts(modal()), /inbox.empty/, "此前的同一条日志不能让已回答的问题再出现");
+      assert.doesNotMatch(texts(inbox()), /chat.question.status/);
+
+      const next = fakeQuestion({ sessionId: main, key: "question:session-main:call-2", callId: "call-2" });
+      statuses.set(main, { pendingInteraction: next });
+      view.rerender();
+      assert.ok(buttonByText(modal(), "chat.question.submit"));
+      next.set({ closed: true });
+      await view.settle();
+      assert.match(texts(modal()), /inbox.empty/, "原对话关闭提问时不必关掉待办再打开");
+
+      statuses.delete(main);
+      logged = { callId: "log-only", questions: [{ question: "日志中尚未回答的问题" }] };
+      await api.wbCache.read("/sessions/session-main/messages?limit=8");
+      view.rerender();
+      assert.match(texts(modal()), /日志中尚未回答/);
+      assert.equal(buttonByText(modal(), "chat.question.submit"), undefined);
+      buttonByText(modal(), "chat.openFull").props.onClick();
+      assert.deepEqual(opened, [main]);
+    } finally { mount(() => null, {}); api.wbCache.reset(); }
+  });
+});
