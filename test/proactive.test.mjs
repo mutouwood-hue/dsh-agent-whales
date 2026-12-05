@@ -250,7 +250,12 @@ test("an existing canvas records a resumed solo request before any public reply 
 		assert.match(graph.data.elements.find((row) => row.data.key === "m5").data.text, /复核本次审批修改/);
 		assert.equal(app.calls.length, calls);
 		const { data } = await app.request("/sessions/session-a/messages?limit=8");
-		assert.deepEqual(data.progress, { operations: 1, step: "复核审批状态" });
+		assert.deepEqual(data.progress, { operations: 1, step: "复核审批状态", todos: [
+			{ content: "准备变更", status: "completed" }, { content: "复核审批状态", status: "in_progress" }
+		] });
+		app.events.push({ seq: 10, type: "turn/end", data: {} });
+		const idle = (await app.request("/sessions/session-a/messages?limit=8")).data.progress;
+		assert.deepEqual(idle, { operations: 0, todos: data.progress.todos });
 		assert.doesNotMatch(JSON.stringify(data), /private command|private output/);
 	} finally { await app.dispose(); }
 });

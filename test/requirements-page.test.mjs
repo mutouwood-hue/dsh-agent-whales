@@ -41,6 +41,7 @@ test("wbRequirementActions：确认设计 / 开始验收 / 回流 / 返工上限
   assert.equal(wbRequirementActions(view(), []).startRun, true);
   assert.equal(wbRequirementActions(view(null, { taskDone: 1 }), []).startRun, false, "任务没全完工不亮");
   assert.equal(wbRequirementActions(view(null, { taskTotal: 0, taskDone: 0 }), []).startRun, false, "没有任务不亮");
+  assert.equal(wbRequirementActions(view({ acceptance: ["可打开交付图片"] }, { taskTotal: 0, taskDone: 0 }), []).startRun, true, "可直接按需求的验收标准开始");
   assert.equal(wbRequirementActions(view(null, { dirtyPrototypeCount: 1 }), []).startRun, false, "设计没确认不亮");
   assert.equal(wbRequirementActions(view(), [{ runId: "run-1", status: "running" }]).startRun, false, "已有没结束的运行不亮");
   assert.equal(wbRequirementActions(view(), [{ runId: "run-1", status: "running" }]).openRunId, "run-1");
