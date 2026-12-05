@@ -165,6 +165,9 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     const path = url.replace("/agent-whales/api", ""); calls.push({ path, init });
     if (path === "/projects/p1") return ok({ project: { projectId: "p1", mainSessionId: "main", members: [{ sessionId: "main" }], links: [] } });
     if (path === "/sessions") return ok({ sessions: [{ sessionId: "main", live: true }] });
+    if (path === "/sessions/main/messages?limit=8") return ok({ sessionId: "main", rows: [], progress: { todos: [
+      { status: "completed", content: "核对需求" }, { status: "in_progress", content: "汇总评审" }, { status: "pending", content: "发布结论" }
+    ] } });
     if (path === "/projects/p1/agents") return ok({ sessions: roster });
     if (path === "/activity") return { active: { main: { tool: "pwsh" }, child: { tool: "read" } } };
     if (path === "/projects/p1/references") return ok({ files: [...Array.from({ length: 6 }, (_, i) => file("code" + i + ".py", 100 - i)), file("PRD.md", 1, { child: { read: 1 }, main: { read: 1 } }), ...deliveredFiles], artifacts: [
@@ -229,7 +232,12 @@ test("画布实时补齐子 agent，文件折叠覆盖旧坐标和 React Flow �
     assert.equal(childPlan.parentId, child.id);
     assert.equal(childPlan.position.x, child.data.w + 22);
     assert.equal(childPlan.draggable, false);
+    const mainPlan = view.flow().nodes.find((node) => node.id === "main-progress:main");
     assert.equal(stepCard("main"), undefined);
+    assert.equal(mainPlan.parentId, composer().id);
+    assert.deepEqual(mainPlan.position, { x: 0, y: 350 });
+    assert.equal(mainPlan.data.w, composer().data.w);
+    assert.deepEqual(mainPlan.data.el.props.progress.steps.map((step) => step.content), ["核对需求", "汇总评审", "发布结论"]);
     const { progress } = childPlan.data.el.props;
     assert.deepEqual(progress.steps.map((step) => step.content), ["检查批量审批"]);
     assert.match(progress.liveLabel, /已返回 3 项工具结果/);
