@@ -2377,6 +2377,62 @@ describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
     await assert.rejects(() => read(), /40704/);
   });
 
+  test("画布按对话连线授权跨项目互发，删除连线后保留原来的只读引用", async () => {
+    const deliveries = [];
+    const agents = new Map(["session-a", "session-b", "session-worker", "session-old"].map(id => [id, {
+      id, status: "idle", session: { id, events: [] }, steer: message => deliveries.push([message.source.senderSessionId, id])
+    }]));
+    const h = m6Harness({ agents: { get: id => agents.get(id), list: () => [] } });
+    const projects = "/agent-whales/api/projects";
+    const path = projects + "/" + await createProject(h);
+    const source = (await h.call("POST", projects, { name: "来源一", mainSessionId: "session-b" })).body.data.project;
+    const other = (await h.call("POST", projects, { name: "来源二", mainSessionId: "session-old" })).body.data.project;
+    await h.call("POST", path + "/members", { sessionId: "session-worker" });
+    const exec = id => ({ agent: { id } });
+    const send = (from, to) => h.tools.whales_visit_send.execute({ sessionId: to, message: "核对", mode: "steer" }, exec(from));
+    const read = (from, to) => h.tools.whales_visit_read.execute({ sessionId: to }, exec(from));
+    const pair = { a: "session-a", b: "session-b" };
+    const foreignPair = { a: "session-b", b: "session-old" };
+    const links = path + "/links";
+    const update = async (method, body) => (await h.call(method, links, body)).body;
+    assert.equal((await update("POST", pair)).code, 40000);
+    assert.equal((await h.raw("POST", links, {}, pair)).status, 403);
+
+    for (const project of [source, other]) {
+      const ref = await h.call("POST", path + "/conversation-references", { sessionId: project.mainSessionId, sourceProjectId: project.projectId });
+      assert.equal(ref.body.code, 200);
+    }
+    await assert.rejects(() => send(pair.a, pair.b), /40704.*允许互发/);
+    assert.equal((await read(pair.a, pair.b)).sessionId, pair.b);
+    await assert.rejects(() => read(pair.b, pair.a), /40704/);
+
+    const linked = await update("POST", pair);
+    assert.equal(linked.code, 200);
+    assert.equal(linked.data.already, false);
+    assert.deepEqual((await update("POST", { a: pair.b, b: pair.a })).data, { ...linked.data, already: true });
+    assert.equal((await update("POST", foreignPair)).code, 200);
+    for (const { a, b } of [pair, foreignPair]) {
+      await send(a, b);
+      await send(b, a);
+    }
+    assert.deepEqual(deliveries, [[pair.a, pair.b], [pair.b, pair.a], [foreignPair.a, foreignPair.b], [foreignPair.b, foreignPair.a]]);
+    assert.equal((await read(pair.b, pair.a)).sessionId, pair.a);
+    await assert.rejects(() => send("session-worker", pair.b), /40704/);
+    await assert.rejects(() => send(pair.a, foreignPair.b), /40704/);
+
+    assert.equal((await update("DELETE", pair)).data.removed, true);
+    assert.equal((await update("DELETE", pair)).data.removed, false);
+    await assert.rejects(() => send(pair.a, pair.b), /40704/);
+    await assert.rejects(() => read(pair.b, pair.a), /40704/);
+    assert.equal((await read(pair.a, pair.b)).sessionId, pair.b);
+    await send(foreignPair.a, foreignPair.b);
+    assert.equal((await update("DELETE", foreignPair)).data.removed, true);
+    await assert.rejects(() => send(foreignPair.b, foreignPair.a), /40704/);
+    for (const project of [source, other]) {
+      assert.deepEqual((await h.call("GET", projects + "/" + project.projectId)).body.data.project, project);
+    }
+  });
+
   test("历史目录使用宿主缓存的最新对话标题", async () => {
     const header = { id: "session-renamed", title: "旧标题" };
     const h = m6Harness({

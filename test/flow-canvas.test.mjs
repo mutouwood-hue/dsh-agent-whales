@@ -638,9 +638,13 @@ test("关联对话在主卡上方分支排布，按实际互发、只读和父�
   assert.equal(edge("main",ref("c")).label, "可读取");
   assert.equal(edge("main",ref("b")), undefined);
   assert.equal(edge(ref("a"),child("child1")).data.kind, "subagent");
-  assert.ok(flow.every(e => e.data.pick === null && e.selectable === false));
-  assert.ok(wbFlowItems({ nodes }).filter(i => i.kind === "conversation-ref" || i.kind === "referenced-agent")
-    .every(i => i.handles !== false && i.canConnect === false));
+  assert.ok(flow.filter(e => e.data.kind === "relay").every(e => e.selectable && e.data.pick === e.source + "|" + e.target));
+  assert.ok(flow.filter(e => e.data.kind !== "relay").every(e => e.data.pick === null && e.selectable === false));
+  const items = wbFlowItems({ nodes });
+  assert.ok(items.filter(i => i.kind === "conversation-ref").every(i => i.handles !== false && i.canConnect !== false));
+  assert.ok(items.filter(i => i.kind === "referenced-agent").every(i => i.handles !== false && i.canConnect === false));
+  assert.equal(a.mainRelay, true);
+  assert.equal(b.mainRelay, false);
   const moved = wbCanvasNodes(project, [], directory, [], { positionOf: id => id === ref("a") ? { x: 1000, y: -500 } : undefined });
   assert.ok(moved.find(n => n.id === first.id).y + first.h < -500, "follow saved parent position");
 });
