@@ -260,6 +260,34 @@ test("画布文档预览核对会话引用，只读取工作区内的 UTF-8 文�
 	} finally { rmSync(outside, { recursive: true, force: true }); }
 }, [{ type: "tool/call", seq: 1, data: { name: "read_file", arguments: { paths: ["rules.md", "details.txt", "escape.md", "big.md"] } } }]));
 
+test("已交付的 PNG 可按图片预览，同时保留原文件下载", () => withApp(async ({ app, token, projectId, dir }) => {
+	const key = "artifacts/pc-upload-768.png";
+	const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aDboAAAAASUVORK5CYII=", "base64");
+	mkdirSync(join(dir, "artifacts"));
+	writeFileSync(join(dir, key), png);
+	const task = (await app.call("POST", "/tasks", { projectId, subject: "上传截图" }, token)).body.data.task;
+	const assigned = await app.call("POST", "/tasks/" + task.taskId + "/commands", {
+		projectId, action: "assign", owner: "session-a", expectedRevision: task.revision, requestId: "assign-png"
+	}, token);
+	assert.equal(assigned.body.code, 200);
+	const rev = (await app.call("GET", "/tasks?projectId=" + projectId)).body.data.tasks.find((row) => row.taskId === task.taskId).revision;
+	assert.equal((await app.call("PUT", "/tasks/" + task.taskId + "/report", {
+		projectId, expectedRevision: rev, report: { status: "done", artifacts: [{ kind: "file", ref: key }] }
+	}, token)).body.code, 200);
+	const url = "/projects/" + projectId + "/references/download?sessionId=session-a&key=" + encodeURIComponent(key);
+	const preview = url + "&preview=image";
+	assert.equal((await app.call("GET", preview)).status, 403);
+	const read = (path) => fetch(app.base + path, { headers: { "x-whales-token": token } });
+	const image = await read(preview);
+	assert.equal(image.headers.get("content-type"), "image/png");
+	assert.deepEqual(Buffer.from(await image.arrayBuffer()), png);
+	const download = await read(url);
+	assert.equal(download.headers.get("content-type"), "application/octet-stream");
+	assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+	rmSync(join(dir, key));
+	assert.match((await (await read(preview)).json()).msg, /无法读取/);
+}));
+
 test("预览输入文档只核对选中的来源会话，并说明工作区外的技能路径", () => {
 	const queried = [];
 	return withApp(async ({ app, token, projectId, dir }) => {

@@ -190,6 +190,24 @@ test("自动触发的不该触发情形：手动触发 / 设计有待确认的�
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
 });
 
+test("从验收按钮启动使用项目配置的执行器，双击只派发一次", async () => {
+  const c = await base();
+  try {
+    await c.app.call("PUT", c.b + "/e2e-config", { trigger: "manual", driver: "tabbit-cli", executorSessionId: "session-exec" }, c.token);
+    const req = (await c.app.call("POST", c.b + "/requirements", { title: "截图交付", acceptance: ["打开截图"] }, c.token)).body.data.requirement;
+    const start = () => c.app.call("POST", c.b + "/requirements/" + req.reqId + "/e2e", { expectedVersion: 0 }, c.token);
+    const responses = (await Promise.all([start(), start()])).map((x) => x.body);
+    const { run, delivered } = responses.find((x) => x.code === 200).data;
+    assert.equal(responses.filter((x) => x.code === 200).length, 1);
+    assert.equal(run.driver, "tabbit-cli");
+    assert.equal(run.cases[0].title, "打开截图");
+    assert.equal(delivered.status, "sent");
+    assert.equal(c.app.followups.length, 1);
+    assert.equal(c.app.followups[0].to, "session-exec");
+    assert.ok(c.app.followups[0].text.includes(run.runId));
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
 test("交给执行器：非手动驱动 + 配了执行器 → 运行建出后消息真发给执行器（带运行 / 用例 / 被测地址 / 上报方式）；不在线如实说", async () => {
   const c = await base();
   try {
