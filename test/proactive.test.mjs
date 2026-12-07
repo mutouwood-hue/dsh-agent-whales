@@ -17,7 +17,7 @@ const claudeRoute = { ...header, data: { header: { config: { provider: "anthropi
 const capabilityWork = "我们最近表单配置、审批流配置加了很多模块和能力，也新增了一个完整的业务流配置的功能，这些暂时还不在我们的AI能力库内，你帮我综合整体然后都加到我们的AI能力库内";
 const waitForAgents = (seq) => ({ type: "tool/call", seq, data: { name: "wait_agent" } });
 
-async function boot({ fresh = false, routeHeader = header, children = [], extraServices = {}, onAssembly } = {}) {
+async function boot({ fresh = false, routeHeader = header, children = [], extraServices = {}, onAssembly, onClaim } = {}) {
 	const directory = mkdtempSync(join(tmpdir(), "whales-proactive-"));
 	plugin.setProposalStorePathForTests(join(directory, "proposals.json"));
 	plugin.setProjectStorePathForTests(join(directory, "projects.json"));
@@ -50,6 +50,7 @@ async function boot({ fresh = false, routeHeader = header, children = [], extraS
 			on(name, listener) {
 				if (name === "session/event") listeners.add(listener);
 				if (name === "system-prompt/assemble") onAssembly?.(listener);
+				if (name === "agent/inbox/claimed") onClaim?.(listener);
 				return () => listeners.delete(listener);
 			},
 			effect(run) { const dispose = run(); if (typeof dispose === "function") disposers.push(dispose); },
@@ -521,6 +522,115 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 		browser.plugin.__test.wbCache.reset();
 		Object.assign(globalThis, timers);
 	}
+});
+
+test("a fresh user message confirms the applicable requirement and supplies the frozen materials before implementation", async () => {
+	const tools = new Map();
+	let assemble, claim, events;
+	const app = await boot({ extraServices: {
+		systemPrompt: { context() {}, variable() {}, section() {} },
+		tools: { register(tool) { tools.set(tool.name, tool); } },
+		sessions: { get: (id) => id === "session-a" ? { id } : undefined },
+		sessionQuery: { async readSession() { return { events }; } }
+	}, onAssembly: (hook) => { assemble = hook; }, onClaim: (hook) => { claim = hook; } });
+	events = app.events;
+	const agent = { id: "session-a", session: { events } };
+	async function context() {
+		const result = await assemble({}, { agent }, async () => ({ variables: { whales_development_basis: "" } }));
+		return result.variables.whales_development_basis;
+	}
+	try {
+		const request = async (path, body) => {
+			const result = await app.request(path, body, app.token);
+			assert.equal(result.code, 200, JSON.stringify(result));
+			return result.data;
+		};
+		const { project } = await request("/projects", { name: "交互修改", mainSessionId: agent.id });
+		const projectPath = "/projects/" + project.projectId;
+		const requirements = projectPath + "/requirements";
+		const { requirement } = await request(requirements, {
+			title: "批注合并提交", composerSessionId: agent.id, prd: { markdown: "输入区显示草莓字段" }, acceptance: ["提交只产生一单"]
+		});
+		const reqPath = requirements + "/" + requirement.reqId;
+		const leaveNote = async (markdown) => {
+			const { rev } = await request("/canvas?projectId=" + project.projectId);
+			await request("/canvas/elements", { projectId: project.projectId, expectedRevision: rev, upsert: [{
+				id: "note:contract", kind: "note", data: { requirementId: requirement.reqId, draftKind: "technical", title: "接口设计", markdown }
+			}] });
+		};
+		await leaveNote("重复提交返回 R-713");
+		const board = await tools.get("whales_design_write").execute({
+			kind: "artboard", artboardId: "annotation-panel", requirementId: requirement.reqId, title: "批注面板",
+			sourceMessageIds: ["m2"], source: 'export default function Board(){ return <button>原位重试 M-419</button>; }'
+		}, { agent, callId: "annotation-board" });
+		assert.ok(board.chatPreview);
+
+		events.push(user(5, "可以了"));
+		assert.equal(await context(), "");
+		const forwarded = user(6, "可以了，开始实现！");
+		forwarded.data.source = { kind: "agent-message" };
+		events.push(forwarded);
+		assert.equal(await context(), "");
+		events.push(user(7, "可以了，先不要开始实现。"));
+		assert.equal(await context(), "");
+		events.push(close(8), user(9, "可以了，开始实现！"), close(10));
+		assert.equal(await context(), "");
+		assert.equal((await request(reqPath)).requirement.designVersion, 0);
+
+		const approval = { ...user(12, "可以了，开始实现！").data, id: "human-approval" };
+		events.push({ type: "turn/start", seq: 11, data: { turn: 6 } });
+		claim({ agent, turn: 6, message: approval });
+		for (const material of await Promise.all([context(), context()])) {
+			for (const expected of ["本轮开始实现", "草莓字段", "R-713", "M-419", "提交只产生一单"]) assert.ok(material.includes(expected), material);
+		}
+		const confirmed = (await request(reqPath)).requirement;
+		assert.equal(confirmed.designVersion, 1);
+		assert.equal(confirmed.stage, "develop");
+		assert.equal(confirmed.designConfirmable, false);
+		assert.notEqual(confirmed.attention, "confirm-design");
+		assert.notEqual(confirmed.evidence.reviewPending, true);
+		const reader = tools.get("whales_requirement");
+		const basis = await reader.execute({ action: "basis_get" }, { agent });
+		assert.equal(basis.reqId, requirement.reqId);
+		assert.deepEqual(basis.sources.artboards, ["artboards/annotation-panel.tsx"]);
+		assert.equal(basis.documents[0].markdown, "重复提交返回 R-713");
+
+		events.push({ type: "user/message", seq: 12, data: approval });
+		await leaveNote("新版技术约定 R-914");
+		assert.match(await context(), /R-713/);
+		assert.equal((await request(reqPath)).requirement.designVersion, 1);
+		assert.equal((await request(reqPath)).requirement.evidence.reviewPending, true);
+
+		const alternate = (await request(requirements, {
+			title: "附件上传", composerSessionId: agent.id, prd: { markdown: "超过 25 MB 拒绝上传" }
+		})).requirement;
+		const alternatePath = requirements + "/" + alternate.reqId;
+		events.push(close(13), user(14, "开始实现"));
+		const ambiguous = await context();
+		assert.match(ambiguous, /批注合并提交、附件上传|附件上传、批注合并提交/);
+		assert.equal((await request(alternatePath)).requirement.designVersion, 0);
+		events.push(close(15), user(16, "开始实现「附件上传」"));
+		assert.match(await context(), /超过 25 MB 拒绝上传/);
+		assert.equal((await request(alternatePath)).requirement.designVersion, 1);
+
+		events.push(close(17), user(18, "给我看看最新批注设计"),
+			{ type: "tool/call", seq: 19, data: { name: "whales_design_write", callId: "annotation-board" } },
+			assistant(20, "这是批注面板。"), close(21), user(22, "好的，开始实现"));
+		assert.match(await context(), /R-914/);
+		assert.equal((await request(reqPath)).requirement.designVersion, 2);
+		assert.equal((await request(alternatePath)).requirement.designVersion, 1);
+
+		const legacy = (await request(requirements, { title: "已确认的旧设计", composerSessionId: agent.id })).requirement;
+		const legacyPath = requirements + "/" + legacy.reqId;
+		await tools.get("whales_design_write").execute({
+			kind: "artboard", artboardId: "legacy-confirmed", requirementId: legacy.reqId, title: "旧设计",
+			sourceMessageIds: ["m2"], source: 'export default function Board(){ return <div>已确认的旧画板</div>; }'
+		}, { agent, callId: "old-click-design" });
+		await request(legacyPath + "/confirm-design", { expectedRevision: legacy.revision });
+		events.push(close(23), user(24, "确认「已确认的旧设计」，开始实现"));
+		assert.match(await context(), /已确认的旧画板/);
+		assert.equal((await request(legacyPath)).requirement.designVersion, 1);
+	} finally { await app.dispose(); }
 });
 
 test("confirmed PRD, technical note and board reach a resumed conversation and a new task owner at the pinned version", async () => {

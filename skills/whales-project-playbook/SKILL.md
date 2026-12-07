@@ -41,7 +41,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 - 「已产出 ≠ 已送达」：做完了不等于对方知道了；要通报就走串门（§4），别假设。
 - 任务板与画布是**派生视图**：真相在 `projects.json` 的任务表里。
 
-原对话继续开发时，按当前上下文中的确认版执行。用 `whales_requirement` 的 `basis_get` 读取完整 PRD、技术文档、验收点和画板。拆任务时把相关的 `referenceIds` 填入提案项的 `basisRefs`。接普通工单的新对话用 `basis_get` 加开工消息里的 `taskId` 读取任务固定版本。需要看具体交互或样式时，再传 `sources` 中的文件名作为 `source`，按 `nextOffset` 续读。按任务约束实施，保留文档中标注的待定事项。
+用户在原对话明确说「可以了，开始实现」时，以宿主提供的确认结果为准。确认成功后在本轮开工。目标不明确时在对话里问是哪条需求。用 `whales_requirement` 的 `basis_get` 读取完整 PRD、技术文档、验收点和画板。拆任务时把相关的 `referenceIds` 填入提案项的 `basisRefs`。接普通工单的新对话用 `basis_get` 加开工消息里的 `taskId` 读取任务固定版本。需要看具体交互或样式时，再传 `sources` 中的文件名作为 `source`，按 `nextOffset` 续读。按任务约束实施，保留文档中标注的待定事项。
 
 回报普通任务或前端交接任务时，用该任务的 `revision` 和 `handoff_report` 提交。每份实现文件、测试或截图都可在 `report.artifacts` 写入 `ref`、实际观察 `note` 和对应的 `checkIds`。从本任务版本的 `verificationItems` 选条目；任务指定了 `basisRefs` 时，只关联它负责的条目或来源。任务完成后，验收页会分别显示交付材料和本版用例的验证结果。
 
@@ -53,7 +53,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 节点位置由人在画布上拖，**会话关联线由系统建**——成员加入项目时自动与主对话连一条线；
 两个普通成员之间要通话，得**让用户在画布上把它们连起来**（或通过主对话转达）。
 需求（标题 / 目标 / 验收点 / PRD）用 `whales_requirement` 读写。改同一个需求时保留 `reqId`，用 `expectedRevision` 防止覆盖。PRD 可写 Markdown 正文，也可引用工作区 Markdown 文件或已有 Notion / 网页链接。画板与流程图使用同一 `requirementId`。
-负责人、返工上限、确认设计、标可接受**只有人能做**。
+负责人、返工上限、确认设计、标可接受**由用户决定**。设计可通过用户在原对话里的明确开工指令确认。
 
 - **没有 `node_add` / `node_delete`**：节点是派生的——上下文节点来自任务落点
   （`worktree` / `execRoot`，入库前已做路径归一，同一目录只出一个节点）、Agent 节点来自项目成员、
