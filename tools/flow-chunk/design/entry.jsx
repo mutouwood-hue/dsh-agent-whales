@@ -999,20 +999,21 @@ export function DesignChatPreview(props) {
 				props.token ? React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "tool", "aria-pressed": marking, onClick: () => setMarking(!marking) }, t(marking ? "canvas.annotation.stop" : "canvas.annotation.start")) : null),
 			React.createElement("div", { ref: fullStage, className: "nowheel", style: { flex: 1, minHeight: 0, overflow: "auto", background: "#f5f6f8" } }),
 			(marking || draft || annotations.length > 0 || status) ? React.createElement("section", { className: "daw-chat-annotations", "aria-label": t("canvas.annotation.title") },
-				annotations.length > 0 ? React.createElement("ol", null, annotations.map((annotation, index) => React.createElement("li", { key: annotation.key },
-					React.createElement("div", null, React.createElement("strong", null, annotationLocation(annotation, t)), React.createElement("p", null, annotation.body)),
-					React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", "aria-label": t("canvas.annotation.removeNumber", { number: index + 1 }), disabled: sending, onClick: () => setAnnotations((previous) => previous.filter((item) => item.key !== annotation.key)) }, t("canvas.annotation.remove"))))) : null,
-				draft ? React.createElement("div", null,
-					React.createElement("strong", null, annotationLocation(draft, t)),
-					React.createElement("textarea", { key: draft.key, autoFocus: true, "aria-label": t("canvas.annotation.body"), placeholder: t("canvas.annotation.placeholder"), value: draft.body, maxLength: 1000, disabled: sending,
-						onChange: (event) => setDraft({ ...draft, body: event.target.value }) }),
-					React.createElement("div", { className: "daw-chat-annotation-actions" },
-						React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: !draftBody || sending, onClick: addAnnotation }, t("canvas.annotation.add")),
-						React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", disabled: sending, onClick: () => setDraft(null) }, t("canvas.annotation.cancel")))) :
-					marking && !status ? React.createElement("p", null, pickMode ? t("canvas.annotation.pick") : t("canvas.annotation.limit", { count: COMMENT_BATCH_LIMIT })) : null,
-				React.createElement("div", { className: "daw-chat-annotation-actions" },
-					readyCount > 0 ? React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", disabled: sending || !props.token, onClick: submitFeedback }, t("canvas.annotation.submit", { count: readyCount })) : null,
-					React.createElement("span", { role: "status" }, status))
+				React.createElement("div", { className: "daw-chat-annotation-scroll" },
+					annotations.length > 0 ? React.createElement("ol", null, annotations.map((annotation, index) => React.createElement("li", { key: annotation.key },
+						React.createElement("div", null, React.createElement("strong", null, annotationLocation(annotation, t)), React.createElement("p", null, annotation.body)),
+						React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", "aria-label": t("canvas.annotation.removeNumber", { number: index + 1 }), disabled: sending, onClick: () => setAnnotations((previous) => previous.filter((item) => item.key !== annotation.key)) }, t("canvas.annotation.remove"))))) : null,
+					draft ? React.createElement("div", null,
+						React.createElement("strong", null, annotationLocation(draft, t)),
+						React.createElement("textarea", { key: draft.key, autoFocus: true, "aria-label": t("canvas.annotation.body"), placeholder: t("canvas.annotation.placeholder"), value: draft.body, maxLength: 1000, disabled: sending,
+							onChange: (event) => setDraft({ ...draft, body: event.target.value }) }),
+						React.createElement("div", { className: "daw-chat-annotation-actions" },
+							React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "ghost", disabled: !draftBody || sending, onClick: addAnnotation }, t("canvas.annotation.add")),
+							React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "quiet", disabled: sending, onClick: () => setDraft(null) }, t("canvas.annotation.cancel")))) :
+						marking && !status ? React.createElement("p", null, pickMode ? t("canvas.annotation.pick") : t("canvas.annotation.limit", { count: COMMENT_BATCH_LIMIT })) : null),
+				React.createElement("div", { className: "daw-chat-annotation-footer" },
+					React.createElement("span", { role: "status" }, status || (readyCount > 0 ? t("canvas.annotation.pending") : "")),
+					readyCount > 0 ? React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", "data-variant": "primary", disabled: sending || !props.token, onClick: submitFeedback }, t("canvas.annotation.submit", { count: readyCount })) : null)
 			) : null
 		))
 	);
