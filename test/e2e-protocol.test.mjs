@@ -304,7 +304,7 @@ test("cleanE2eConfigPatch：只改给了的字段；校验触发 / 驱动 / 执�
   assert.match(cleanE2eConfigPatch({ executorSessionId: "stranger" }, undefined, member).error, /project member/);
   assert.match(cleanE2eConfigPatch({ executorSessionId: 5 }, undefined, member).error, /string/);
   for (const bad of ["ftp://x", "javascript:alert(1)", "not a url", "http://" + "a".repeat(200)]) assert.match(cleanE2eConfigPatch({ baseUrl: bad }, undefined, member).error, /baseUrl/, bad);
-  assert.match(cleanE2eConfigPatch({ driver: "computer-use" }, undefined, member).error, /needs an executorSessionId/, "只切驱动、没有执行器：拒绝，避免出现没人跑的运行");
+  assert.equal(cleanE2eConfigPatch({ driver: "computer-use" }, undefined, member).value.executorSessionId, "");
   assert.equal(cleanE2eConfigPatch({ driver: "computer-use", executorSessionId: "session-exec" }, undefined, member).value.driver, "computer-use");
   assert.match(cleanE2eConfigPatch(null, undefined, member).error, /object/);
 });

@@ -18,7 +18,7 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 1. **网页（默认）**：加载 `tabbit` skill，用 `tabbit-cli` 打开被测地址，按用例逐条操作。每条用例先观察页面再动手，断言要有依据（页面文字、元素状态、网络请求），不要凭印象。
 2. **DOM 够不着的部分**（原生控件、跨窗口、canvas 内容）：**只有当前会话里确实有 `kimi_cu_*` 工具时才用**（来自第三方插件 `dsh-kimi-assemble` 加用户自己装的 KimiCU，见下面「computer use」一节的规则）。没有就不要假装——这条用例上报 `error`，`note` 写「需要 computer use，当前环境没有」，`diagnosis.kind` 写 `env`。
 3. 被测地址没给、打不开、需要登录：**不要绕过登录、不要填别人的凭据**。上报 `error`（`env`），写明卡在哪，让人处理。
-4. 每条用例**跑完立刻上报**，不要攒到最后：中途出问题，已经跑完的结果不会丢。
+4. 每条用例开始时上报 `running`，用 `note` 写正在做的操作。长用例在关键步骤更新 `note`，跑完立即上报结果。验收页会显示这些进度。
 
 ### computer use（可选；本插件不内置、不依赖）
 
@@ -39,7 +39,7 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 whales_e2e_report({ runId, caseId, status, note?, diagnosis?, shots?, finish? })
 ```
 
-- `status`：`running`（开始跑，可选）/ `passed` / `failed` / `error`。
+- `status` 为 `running`（开始或更新进度）、`passed`、`failed` 或 `error`。
   - **failed**：页面能用，但行为与预期不符。
   - **error**：你没法判断——环境挂了、地址打不开、工具缺失、脚本自己出错。**不要把「我没跑成」报成 failed**，更不要报成 passed。
 - `note`：哪一步、**预期是什么、实际是什么**。一两句，写事实。

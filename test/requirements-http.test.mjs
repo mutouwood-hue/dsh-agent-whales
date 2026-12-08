@@ -307,7 +307,10 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
     assert.deepEqual(frozen.acceptance, ["点榜单定位"]);
     assert.equal((await write(path + "/handoff", { sessionId: "session-out", version: 1 })).code, 40711);
 
-    const payload = { sessionId: "session-b", version: 1 };
+    assert.equal((await write("/briefs/session-b", { duty: "负责前端页面" }, "PUT")).code, 200);
+    const preview = await host.call("GET", projectPath + "/assignment?scope=frontend&version=1&requirement=" + requirement.reqId);
+    assert.equal(preview.body.data.choice.sessionId, "session-b");
+    const payload = { version: 1 };
     const [first, second] = await Promise.all([write(path + "/handoff", payload), write(path + "/handoff", payload)]);
     assert.equal(first.code, 200);
     assert.equal(second.code, 200);
@@ -322,6 +325,12 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
     await assert.rejects(workerTool.execute(read, { agent: { id: "session-a" } }), /40301/);
     const worker = { agent: { id: "session-b" } };
     const task = await workerTool.execute(read, worker);
+    assert.equal(task.scope, "frontend");
+    const backend = (await write(path + "/handoff", { version: 1, scope: "backend", sessionId: "session-a" })).data.task;
+    assert.notEqual(backend.taskId, taskId);
+    assert.equal(backend.designVersion, 1);
+    const handoffs = (await host.call("GET", path)).body.data.requirement.designHandoffs;
+    assert.deepEqual(handoffs.map((row) => row.scope).sort(), ["backend", "frontend"]);
     const updated = (await write(path, { expectedRevision: confirmed.revision, prd: { markdown: "# 范围\n加入外地榜单" } }, "PATCH")).data.requirement;
     assert.equal(updated.evidence.reviewPending, true);
     assert.equal((await workerTool.execute(read, worker)).reviewPending, true);
@@ -332,7 +341,7 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
       report: { status: "done", summary: "已实现热力图", artifacts: [{ kind: "file", ref: "src/Map.tsx", checkIds: [mapCheck] }] } }, worker);
     assert.equal(reported.report.bySessionId, "session-b");
     const view = (await host.call("GET", path)).body.data.requirement;
-    assert.equal(view.designHandoffs[0].report.artifacts[0].ref, "src/Map.tsx");
+    assert.equal(view.designHandoffs.find((row) => row.taskId === taskId).report.artifacts[0].ref, "src/Map.tsx");
     assert.deepEqual((await host.call("GET", path + "/e2e")).body.data.runs, []);
     const next = (await write(path + "/confirm-design", { expectedRevision: updated.revision })).data.requirement;
     assert.equal(next.designVersion, 2);
@@ -343,6 +352,86 @@ test("前端交接固定版本，重复请求只派一次，接手方可查看�
     assert.deepEqual((await evidence(2)).artifacts, []);
     assert.equal((await workerTool.execute(read, worker)).currentVersion, 2);
     assert.equal(delivered.length, 1);
+  } finally {
+    await host.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("无设计的需求可在当前对话开工，按范围与版本交接冻结的 PRD 和技术文档", async () => {
+  const dir = freshStore();
+  const delivered = [];
+  const host = await boot((sessionId, message) => delivered.push({ sessionId, text: message.content[0].text }));
+  try {
+    const token = (await host.call("GET", "/activity")).body.controlToken;
+    async function request(method, path, body) {
+      const response = (await host.call(method, path, body, token)).body;
+      assert.equal(response.code, 200, JSON.stringify(response));
+      return response.data;
+    }
+    const { project } = await request("POST", "/projects", { name: "接口开发", mainSessionId: "session-a" });
+    const projectPath = "/projects/" + project.projectId;
+    await request("POST", projectPath + "/members", { sessionId: "session-b" });
+    const { requirement } = await request("POST", projectPath + "/requirements", {
+      title: "退款接口", prd: { markdown: "同一请求只退一次" }, acceptance: ["重复提交返回 207"]
+    });
+    const reqPath = projectPath + "/requirements/" + requirement.reqId;
+    const basisPath = projectPath + "/development-basis";
+    const payload = { version: 1, scope: "backend", sessionId: "session-b", startHere: true };
+    const refused = (await host.call("POST", reqPath + "/handoff", payload, token)).body;
+    assert.equal(refused.code, 40701);
+    assert.equal((await host.call("POST", reqPath + "/handoff", { ...payload, scope: "__proto__" }, token)).status, 400);
+    const technical = { id: "note:contract", kind: "note", data: {
+      draftKind: "technical", requirementId: requirement.reqId, title: "接口约定", markdown: "幂等键存储 24 小时"
+    } };
+    async function saveTechnical(markdown) {
+      const { rev } = await request("GET", "/canvas?projectId=" + project.projectId);
+      await request("POST", "/canvas/elements", { projectId: project.projectId, expectedRevision: rev,
+        upsert: [{ ...technical, data: { ...technical.data, markdown } }] });
+    }
+    async function confirm() {
+      const { choices } = await request("GET", basisPath);
+      const input = { reqId: requirement.reqId, sessionId: "session-a",
+        sources: choices.map(({ id, signature }) => ({ id, signature })) };
+      const { digest, revision, boards } = await request("POST", basisPath, { ...input, action: "preview" });
+      assert.deepEqual(boards, []);
+      return request("POST", basisPath, { ...input, action: "confirm", digest, expectedRevision: revision });
+    }
+    await saveTechnical(technical.data.markdown);
+    assert.equal((await confirm()).version, 1);
+    assert.equal((await request("GET", basisPath)).bindings["session-b"], undefined);
+    const { task } = await request("POST", reqPath + "/handoff", payload);
+    assert.equal(task.ownerSessionId, "session-b");
+    assert.equal(task.dispatch.status, "sent");
+    assert.equal((await request("POST", reqPath + "/handoff", payload)).task.taskId, task.taskId);
+    assert.deepEqual((await request("GET", basisPath)).bindings["session-b"], { reqId: requirement.reqId, version: 1 });
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].sessionId, "session-b");
+    for (const line of ["后端实现", "同一请求只退一次", "幂等键存储 24 小时", "重复提交返回 207"]) {
+      assert.ok(delivered[0].text.includes(line), delivered[0].text);
+    }
+    const reader = host.tools.get("whales_requirement");
+    const current = { agent: { id: "session-b" } };
+    const read = { action: "handoff_get", taskId: task.taskId };
+    await assert.rejects(reader.execute(read, { agent: { id: "session-a" } }), /40301/);
+    const bundle = await reader.execute(read, current);
+    assert.equal(bundle.scope, "backend");
+    assert.equal(bundle.documents[0].markdown, technical.data.markdown);
+    assert.deepEqual(bundle.entries, []);
+    const reported = await reader.execute({ action: "handoff_report", taskId: task.taskId, expectedRevision: bundle.revision,
+      report: { status: "done", summary: "接口已验证" } }, current);
+    assert.equal(reported.report.status, "done");
+
+    await saveTechnical("幂等键存储 48 小时");
+    const stale = (await host.call("POST", reqPath + "/handoff", { ...payload, scope: "fullstack" }, token)).body;
+    assert.equal(stale.code, 40701);
+    assert.equal((await confirm()).version, 2);
+    const full = await request("POST", reqPath + "/handoff", { version: 2, scope: "fullstack", sessionId: "session-a" });
+    assert.equal(full.task.designHandoff.scope, "fullstack");
+    assert.equal(delivered.length, 2);
+    assert.equal(delivered[1].sessionId, "session-a");
+    assert.match(delivered[1].text, /前后端实现[\s\S]*幂等键存储 48 小时/);
+    assert.equal((await reader.execute(read, current)).documents[0].markdown, technical.data.markdown);
   } finally {
     await host.close();
     rmSync(dir, { recursive: true, force: true });

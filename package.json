@@ -38,6 +38,7 @@
     "lib/experience-host.js",
     "lib/source-host.js",
     "lib/sources/*.js",
+    "lib/assignment.js",
     "lib/proactive.js",
     "lib/requirements.js",
     "lib/e2e.js",

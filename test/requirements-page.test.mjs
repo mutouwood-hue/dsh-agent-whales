@@ -109,7 +109,7 @@ async function renderDetail(state) {
     calls.push({ target, method: (init && init.method) || "GET", body: init && init.body ? JSON.parse(init.body) : undefined });
     let data = {};
     if (target === "/projects/p1/requirements/r1") data = { requirement: state.view };
-    else if (target.split("?")[0] === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: state.runs.map(summaryOf) };
+    else if (target.split("?")[0] === "/projects/p1/requirements/r1/e2e") data = { reqId: "r1", runs: state.runs.map(summaryOf), verification: state.checks || [] };
     else if (target.startsWith("/projects/p1/e2e/")) data = { run: state.runs.find((run) => target.endsWith(run.runId)) };
     const wrote = (init && init.method && init.method !== "GET") ? (state.write ? state.write(target, init) : ok({})) : ok(data);
     return Promise.resolve({ ok: wrote.code === 200 || !wrote.fail, status: wrote.fail ? 400 : 200, json: () => Promise.resolve(wrote) });
@@ -121,9 +121,40 @@ async function renderDetail(state) {
   for (const url of ["/projects/p1/requirements/r1", "/projects/p1/requirements/r1/e2e", "/projects/p1/requirements/r1/e2e?verification=1"].concat(state.runs.slice(0, 3).map((run) => "/projects/p1/e2e/" + run.runId))) await t.wbCache.read(url).catch(() => {});
   const view = mount(t.WbReqDetail, { t: (key) => KEY(key), projectId: "p1", reqId: "r1", onBack: () => {} });
   await tick();
+  if (state.expandCases !== false) {
+    const cases = byClass(view.tree, "daw-wb-e2erun").flatMap((card) => byTag(card, "details"));
+    for (const detail of cases) detail.props.onToggle({ currentTarget: { open: true } });
+    view.rerender();
+  }
   calls.length = 0;
   return { view, calls, restore: () => { if (original === undefined) delete globalThis.fetch; else globalThis.fetch = original; } };
 }
+
+test("验收进度排在确认条目前，正在运行的用例显示最新步骤，明细和长清单按需展开", async () => {
+  const run = failedRun({
+    status: "running",
+    results: [
+      { caseId: "c1", title: "打开表单", status: "passed", at: 100, shots: [], note: "" },
+      { caseId: "c2", title: "校验提交", status: "running", at: 200, shots: [], note: "正在核对服务端响应" },
+      { caseId: "c3", title: "打开结果", status: "pending", shots: [], note: "" }
+    ],
+    summary: { total: 3, passed: 1, failed: 0, errored: 0, pending: 2 }
+  });
+  const checks = Array.from({ length: 585 }, (_, i) => ({ id: "prd/item/" + i, title: "规则 " + i, status: "pending", tests: [], artifacts: [] }));
+  const d = await renderDetail({ view: reqView(), runs: [run], expandCases: false, checks });
+  try {
+    const copy = texts(d.view.tree);
+    assert.ok(copy.indexOf("正在核对服务端响应") < copy.indexOf("规则 0"));
+    assert.ok(copy.includes("c2 · 校验提交"));
+    const [progress] = byTag(d.view.tree, "progress");
+    assert.deepEqual([progress.props.value, progress.props.max], [1, 3]);
+    assert.equal(byClass(d.view.tree, "daw-wb-case").filter((row) => row.props["data-check"]).length, 20);
+    assert.equal(button(d.view.tree, "req.case.mark.failed"), undefined);
+    button(d.view.tree, "req.check.moreItems").props.onClick();
+    d.view.rerender();
+    assert.equal(byClass(d.view.tree, "daw-wb-case").filter((row) => row.props["data-check"]).length, 40);
+  } finally { d.restore(); }
+});
 
 test("需求详情：阶段 / 下一步 / 设计版本 / 运行与用例 / 初判 / 截图；失败的用例才有批注与可接受入口", async () => {
   const run = failedRun();
@@ -366,14 +397,14 @@ test("wbFileToUpload：只收 png / jpg / webp、非空、≤ 5MB；原因是中
   assert.ok(widest > 0 && widest <= 0x8000, "每次最多 32768 个字节参数，实际最宽 " + widest);
 });
 
-test("wbE2eConfigPatch：只发真的改了的字段；去空白；非手动驱动没有执行器时前端先拦", () => {
+test("wbE2eConfigPatch：只发真的改了的字段；去空白；空执行器使用自动选择", () => {
   const { wbE2eConfigDraft, wbE2eConfigPatch } = api();
-  assert.deepEqual(wbE2eConfigDraft(undefined), { trigger: "auto", driver: "manual", executorSessionId: "", baseUrl: "" });
-  assert.deepEqual(wbE2eConfigDraft({ trigger: "weird", driver: "selenium", executorSessionId: 5 }), { trigger: "auto", driver: "manual", executorSessionId: "", baseUrl: "" });
+  assert.deepEqual(wbE2eConfigDraft(undefined), { trigger: "auto", driver: "auto", executorSessionId: "", baseUrl: "" });
+  assert.deepEqual(wbE2eConfigDraft({ trigger: "weird", driver: "selenium", executorSessionId: 5 }), { trigger: "auto", driver: "auto", executorSessionId: "", baseUrl: "" });
   const saved = { trigger: "auto", driver: "manual", executorSessionId: "", baseUrl: "" };
   assert.deepEqual(wbE2eConfigPatch(saved, wbE2eConfigDraft(saved)), { patch: {}, error: "" }, "没改就是空补丁");
   assert.deepEqual(wbE2eConfigPatch(saved, { trigger: "manual", driver: "manual", executorSessionId: "", baseUrl: "  http://x  " }), { patch: { trigger: "manual", baseUrl: "http://x" }, error: "" });
-  assert.equal(wbE2eConfigPatch(saved, { trigger: "auto", driver: "tabbit-cli", executorSessionId: "", baseUrl: "" }).error, "needExecutor");
+  assert.equal(wbE2eConfigPatch(saved, { trigger: "auto", driver: "tabbit-cli", executorSessionId: "", baseUrl: "" }).error, "");
   assert.deepEqual(wbE2eConfigPatch(saved, { trigger: "auto", driver: "tabbit-cli", executorSessionId: "s1", baseUrl: "" }), { patch: { driver: "tabbit-cli", executorSessionId: "s1" }, error: "" });
   const configured = { trigger: "auto", driver: "tabbit-cli", executorSessionId: "s1", baseUrl: "" };
   assert.equal(wbE2eConfigPatch(configured, { trigger: "manual", driver: "tabbit-cli", executorSessionId: "s1", baseUrl: "" }).error, "", "已配好执行器，只改触发方式不会被拦");
@@ -420,7 +451,7 @@ test("E2E 配置面板：收起时只有摘要；展开后改触发方式并保�
   } finally { c.restore(); }
 });
 
-test("E2E 配置面板：选了非手动驱动才出现执行器下拉（列项目成员）；没选执行器不发请求并提示；computer use 带未验证提示；宿主拒绝显示真原因", async () => {
+test("E2E 配置面板：选了非手动驱动才出现执行器下拉（列项目成员）；支持自动匹配和手动覆盖；computer use 带未验证提示；宿主拒绝显示真原因", async () => {
   const c = await renderConfig(projectOf({ trigger: "auto", driver: "manual", executorSessionId: "", baseUrl: "" }), () => ({ code: 40000, msg: "executorSessionId must be a project member" }));
   try {
     button(c.view.tree, "req.cfg.edit").props.onClick();
@@ -429,16 +460,15 @@ test("E2E 配置面板：选了非手动驱动才出现执行器下拉（列项�
     tree = c.view.rerender();
     assert.equal(selects(tree).length, 3, "出现执行器下拉");
     const options = byTag(selects(tree)[2], "option").map((n) => [n.props.value, texts(n)]);
-    assert.deepEqual(options, [["", "[req.cfg.executor.none]"], ["session-a", "主线"], ["session-exec", "验收执行器"]], "列项目成员，用成员名");
+    assert.deepEqual(options, [["", "[assignment.auto]"], ["session-a", "主线"], ["session-exec", "验收执行器"]], "列项目成员，用成员名");
     assert.match(texts(tree), /\[req\.cfg\.cu\.warn\]/, "computer use 要说明未验证");
     button(tree, "req.cfg.save").props.onClick();
     await tick();
-    assert.equal(c.calls.filter((x) => x.method === "PUT").length, 0, "没选执行器：前端先拦，不发请求");
-    assert.match(texts(c.view.rerender()), /\[req\.cfg\.needExecutor\]/);
+    assert.deepEqual(c.calls.find((x) => x.method === "PUT").body, { driver: "computer-use" });
     selects(c.view.rerender())[2].props.onChange({ target: { value: "session-exec" } });
     button(c.view.rerender(), "req.cfg.save").props.onClick();
     await tick(); await tick();
-    assert.deepEqual(c.calls.find((x) => x.method === "PUT").body, { driver: "computer-use", executorSessionId: "session-exec" });
+    assert.deepEqual(c.calls.findLast((x) => x.method === "PUT").body, { driver: "computer-use", executorSessionId: "session-exec" });
     assert.match(texts(c.view.rerender()), /executorSessionId must be a project member/, "宿主拒绝时显示它给的原因");
   } finally { c.restore(); }
 });
@@ -479,7 +509,7 @@ test("手动截图上传：只在「手动驱动 + 运行中」出现；选文�
 
 test("需求列表页顶部挂着 E2E 配置面板；新增文案键中英一致", async () => {
   const t = api();
-  for (const key of ["req.cfg.title", "req.cfg.summary", "req.cfg.save", "req.cfg.needExecutor", "req.shot.upload", "req.cfg.driver.computer-use", "req.cfg.cu.warn"]) assert.ok(t.WB_TEXT.zh[key] && t.WB_TEXT.en[key], key);
+  for (const key of ["req.cfg.title", "req.cfg.summary", "req.cfg.save", "assignment.auto", "req.shot.upload", "req.cfg.driver.computer-use", "req.cfg.cu.warn"]) assert.ok(t.WB_TEXT.zh[key] && t.WB_TEXT.en[key], key);
   for (const v of ["auto", "manual"]) assert.ok(t.WB_TEXT.zh["req.cfg.trigger." + v] && t.WB_TEXT.en["req.cfg.trigger." + v]);
   for (const v of ["manual", "tabbit-cli", "computer-use"]) assert.ok(t.WB_TEXT.zh["req.cfg.driver." + v] && t.WB_TEXT.en["req.cfg.driver." + v]);
 });
