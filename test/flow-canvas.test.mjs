@@ -383,7 +383,9 @@ test("新画布：流程图分组、节点和连线进 ReactFlow；AI 角标与�
     assert.ok(flowProps);
     const group = flowProps.nodes.find((node) => node.id === "flow:main");
     assert.equal(group.type, "whaleFlowGroup");
-    assert.equal(group.position.x, 1080, "流程图排在 Agent 列右侧");
+    const composer = flowProps.nodes.find((node) => node.data.kind === "composer");
+    assert.equal(group.position.x, composer.position.x, "未归属的 AI 流程图从主对话下方开始排列");
+    assert.ok(group.position.y > composer.position.y + 330);
     const chk = flowProps.nodes.find((node) => node.id === "flow:main:chk");
     assert.equal(chk.type, "whaleFlowStep");
     assert.equal(chk.parentId, "flow:main");
@@ -516,6 +518,38 @@ test("交付区避让展开后的技术文档和已有设计画板，模块原�
   assert.deepEqual(position(panel.id), { x: 1692, y: 220 });
   assert.deepEqual(position(note.id), { x: 830, y: -80 });
   assert.deepEqual(position(board.id), { x: 1200, y: 220 });
+});
+
+test("未摆放的产物按创建顺序排列，实测尺寸变化或新增产物时保留手动落点", () => {
+  const composer = { id: "main", kind: "composer", x: 420, y: 20, w: 320, h: 300 };
+  const progress = { id: "main-progress:main", kind: "main-progress", w: 320,
+    rf: { parentId: "main", position: { x: 0, y: 310 } } };
+  const pinned = { id: "board:fixed", kind: "artboard", x: 910, y: 470, w: 460, h: 140 };
+  const resized = [];
+  const board = (id, day) => ({ id: "board:" + id, kind: "artboard", w: 460, h: 320, autoPlace: true,
+    createdAt: "2026-12-" + day, rf: { position: { x: 40, y: 24 },
+      data: { onFrameResize: (w, h, position) => resized.push({ w, h, ...position }) } } });
+  const tall = board("tall", "01");
+  const wide = board("wide", "02");
+  const doc = { id: "draft:prd", kind: "note", w: 320, h: 120, autoPlace: true, createdAt: "2026-12-03" };
+  const next = board("next", "04");
+  const { props, view, flow } = mountFlowStage({ items: [composer, progress, pinned, next, doc, wide, tall] });
+  const node = (item) => flow().nodes.find((row) => row.id === item.id);
+  assert.deepEqual(node(pinned).position, { x: 910, y: 470 });
+  assert.equal(node(tall).position.x, composer.x);
+  assert.ok(node(tall).position.y >= composer.y + progress.rf.position.y + 220);
+  assert.equal(node(wide).position.x, node(tall).position.x + 460 + 32);
+  assert.ok(node(wide).position.y >= pinned.y + pinned.h + 32);
+  assert.ok(node(doc).position.x > node(wide).position.x);
+  flow().onNodesChange([{ id: tall.id, type: "dimensions", dimensions: { width: 460, height: 840 } }]);
+  view.rerender();
+  assert.ok(node(next).position.y >= node(tall).position.y + 840 + 32);
+  node(tall).data.onFrameResize(500, 840);
+  assert.deepEqual(resized, [{ w: 500, h: 840, ...node(tall).position }]);
+  const positions = new Map(flow().nodes.map((row) => [row.id, row.position]));
+  props.items = [board("new", "05"), ...props.items];
+  view.rerender();
+  for (const [id, position] of positions) assert.deepEqual(flow().nodes.find((row) => row.id === id).position, position);
 });
 
 test("画布滚轮平移、跨平台修饰键横移与光标居中缩放", () => {

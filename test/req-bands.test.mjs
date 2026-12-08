@@ -177,8 +177,9 @@ test("画布接线：有原型 / 流程图的需求画出分组框（排在节�
     // 框把卡和成员都框住
     const inside = (n, w) => n.position.x >= f1.position.x && n.position.x + w <= f1.position.x + f1.data.w && n.position.y >= f1.position.y && n.position.y + 100 <= f1.position.y + f1.data.h;
     assert.ok(inside(card1, 230) && inside(byId["proto:a"], 440) && inside(byId["proto:b"], 440), "r1 的卡与两个原型都在框里");
-    // 没有归属的原型：仍在原来的右侧默认位置，不进任何框
-    assert.ok(byId["proto:orphan"].position.x >= 1500, "没归属的原型不被拉进需求带");
+    // 没有归属的 AI 原型排在主对话下面。
+    assert.equal(byId["proto:orphan"].position.x, byId.m.position.x);
+    assert.ok(byId["proto:orphan"].position.y > byId.m.position.y + 330);
     // 需求卡之间不被框盖住
     const box = (n, w, h) => ({ x: n.position.x, y: n.position.y, w, h });
     const f2 = frames.find((n) => n.id === "reqframe:r2");
@@ -205,7 +206,9 @@ test("画布接线：用户拖过的原型保持原位、框把它包进去；�
     assert.equal(nodes.filter((n) => n.type === "whaleReqFrame").length, 0, "没有归属就没有框");
     const byId = Object.fromEntries(nodes.map((n) => [n.id, n]));
     assert.deepEqual([byId["req:r1"].position.y, byId["req:r2"].position.y], [24, 24 + 132 + 16], "与旧布局一致");
-    assert.ok(byId["proto:x"].position.x >= 1500 && byId["flow:g"].position.x >= 1000, "没归属的元素仍在原来的默认位置");
+    assert.equal(byId["flow:g"].position.x, byId.m.position.x);
+    assert.ok(byId["proto:x"].position.x >= byId["flow:g"].position.x + byId["flow:g"].style.width);
+    assert.ok(byId["flow:g"].position.y > byId.m.position.y + 330 && byId["proto:x"].position.y > byId.m.position.y + 330);
   } finally { none.restore(); }
 });
 
