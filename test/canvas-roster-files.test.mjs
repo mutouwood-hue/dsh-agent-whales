@@ -101,6 +101,51 @@ test("画布节点合并实时子 agent，不重复登记成员，并保留运�
   assert.equal(JSON.stringify(project), before);
 });
 
+test("运行中的子 agent 优先排列，状态改变后重新排序并以实时状态为准", () => {
+  const { wbCanvasNodes } = loadPlugin().plugin.__test;
+  const project = { mainSessionId: "main", members: ["main", "idle", "active", "peer"].map((sessionId) => ({ sessionId })) };
+  const rows = [
+    { sessionId: "idle", parentSessionId: "main", running: false },
+    { sessionId: "active", parentSessionId: "main", running: true },
+    { sessionId: "peer", running: true }
+  ];
+  const statusMap = new Map();
+  const order = () => wbCanvasNodes(project, [], rows, [], { statusMap }).filter((node) => node.kind === "agent").map((node) => node.id);
+  assert.deepEqual(order(), ["active", "idle", "peer"]);
+  statusMap.set("idle", { running: true });
+  statusMap.set("active", { running: false });
+  assert.deepEqual(order(), ["idle", "active", "peer"]);
+});
+
+test("画布实时更新子 agent 顺序并保留手动位置", async () => {
+  installDocumentStub();
+  const { shim, mount } = createMount({ effects: true });
+  let roster = [{ sessionId: "idle", parentSessionId: "main", running: false }, { sessionId: "active", parentSessionId: "main", running: true }, { sessionId: "fixed", parentSessionId: "main", running: false }];
+  const loaded = flowLoadPlugin(shim, { fetch: (url) => {
+    const path = url.replace("/agent-whales/api", "");
+    if (path === "/projects/p1") return ok({ project: { projectId: "p1", mainSessionId: "main", members: ["main", "idle", "active", "fixed"].map((sessionId) => ({ sessionId })), links: [] } });
+    if (path === "/projects/p1/agents") return ok({ sessions: roster });
+    if (path === "/canvas?projectId=p1") return ok({ nodes: { fixed: { x: 1200, y: 900 } }, elements: [] });
+    return ok({ sessions: [], nodes: {}, elements: [], tasks: [], members: [] });
+  } });
+  const realInterval = globalThis.setInterval, realClear = globalThis.clearInterval;
+  const timers = new Map(); let timerId = 0;
+  globalThis.setInterval = (fn, ms) => { const id = ++timerId; timers.set(id, { fn, ms }); return id; };
+  globalThis.clearInterval = (id) => timers.delete(id);
+  try {
+    const view = await flowMount(mount, loaded.plugin.__test, { projectId: "p1" }, loaded);
+    const position = (id) => view.flow().nodes.find((node) => node.id === id).position;
+    assert.ok(position("active").y < position("idle").y);
+    view.flow().onNodesChange([]);
+    await view.settle();
+    roster = roster.map((row) => ({ ...row, running: row.sessionId === "idle" }));
+    for (const timer of timers.values()) if (timer.ms === 5000) timer.fn();
+    await view.settle(10);
+    assert.ok(position("idle").y < position("active").y);
+    assert.deepEqual(position("fixed"), { x: 1200, y: 900 });
+  } finally { loaded.plugin.__test.wbCache.reset(); globalThis.setInterval = realInterval; globalThis.clearInterval = realClear; }
+});
+
 test("输入文档预览超时后结束加载，用户可以重试并读取原文", async () => {
   installDocumentStub();
   const { shim, mount } = createMount({ effects: true });
