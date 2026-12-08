@@ -14,16 +14,18 @@ async function boot() {
   const followups = [];
   const tools = {};
   const offline = new Set();
+  const catalogs = new Map();
+  const logs = new Map();
   const ctx = {
     get(name) {
       if (name === "webServer") return { register: (route) => { routes.push(route); return () => {}; } };
       if (name === "sessions") return { list: () => [], get: (id) => (["session-a", "session-b", "session-exec"].includes(id) ? { id, title: id, running: true, session: { id } } : undefined) };
       if (name === "agents") return {
-        get: (id) => (offline.has(id) ? undefined : { id, status: "running", session: { id }, followup: (message) => { followups.push({ to: id, text: message && message.content && message.content[0] ? message.content[0].text : "" }); } }),
+        get: (id) => (offline.has(id) ? undefined : { id, status: "running", session: { id, events: logs.get(id) || [] }, followup: (message) => { followups.push({ to: id, messageId: message.id, text: message && message.content && message.content[0] ? message.content[0].text : "" }); } }),
         list: () => []
       };
       if (name === "sessionPersistence") return { stat: () => undefined };
-      if (name === "tools") return { register: (tool) => { tools[tool.name] = tool; return () => {}; }, schemas: () => [] };
+      if (name === "tools") return { register: (tool) => { tools[tool.name] = tool; return () => {}; }, schemas: agent => (catalogs.get(agent?.id) || []).map(name => ({ name })) };
       return undefined;
     },
     effect(run) { return run(); },
@@ -49,7 +51,7 @@ async function boot() {
     return { status: res.status, body: parsed };
   }
   const close = () => new Promise((resolve) => { if (typeof server.closeAllConnections === "function") server.closeAllConnections(); server.close(() => resolve()); });
-  return { call, close, followups, tools, offline };
+  return { call, close, followups, tools, offline, catalogs, logs };
 }
 
 function freshStore() {
@@ -94,18 +96,18 @@ async function done(c, taskId) {
 const runsOf = async (c, w) => (await c.app.call("GET", w.runs)).body.data.runs;
 const reqView = async (c, w) => (await c.app.call("GET", `${c.b}/requirements/${w.req.reqId}`)).body.data.requirement;
 
-test("E2E 配置：默认自动触发 + 手动驱动；改配置要 token；校验执行器必须是成员 / 被测地址必须是 http(s) / 非手动驱动要有执行器", async () => {
+test("E2E 配置：默认自动触发并匹配驱动；改配置需 token；指定执行器必须是成员、被测地址必须是 http(s)", async () => {
   const c = await base();
   try {
     const def = await c.app.call("GET", `${c.b}/e2e-config`);
-    assert.deepEqual(def.body.data.config, { trigger: "auto", driver: "manual", executorSessionId: "", baseUrl: "" });
+    assert.deepEqual(def.body.data.config, { trigger: "auto", driver: "auto", executorSessionId: "", baseUrl: "" });
     assert.deepEqual((await c.app.call("GET", c.b)).body.data.project.e2eConfig, def.body.data.config, "项目视图也带配置");
     assert.equal((await c.app.call("PUT", `${c.b}/e2e-config`, { trigger: "manual" })).body.code, 40301);
     assert.equal((await c.app.call("PUT", `${c.b}/e2e-config`, "bad", c.token)).status, 400);
     assert.equal((await c.app.call("PUT", `${c.b}/e2e-config`, { trigger: "sometimes" }, c.token)).body.code, 40000);
     assert.match((await c.app.call("PUT", `${c.b}/e2e-config`, { executorSessionId: "stranger" }, c.token)).body.msg, /project member/);
     assert.match((await c.app.call("PUT", `${c.b}/e2e-config`, { baseUrl: "javascript:alert(1)" }, c.token)).body.msg, /baseUrl/);
-    assert.match((await c.app.call("PUT", `${c.b}/e2e-config`, { driver: "tabbit-cli" }, c.token)).body.msg, /needs an executorSessionId/);
+    assert.equal((await c.app.call("PUT", `${c.b}/e2e-config`, { driver: "tabbit-cli" }, c.token)).body.data.config.executorSessionId, "");
     const ok = await c.app.call("PUT", `${c.b}/e2e-config`, { driver: "tabbit-cli", executorSessionId: "session-exec", baseUrl: "http://127.0.0.1:3250" }, c.token);
     assert.equal(ok.body.code, 200, JSON.stringify(ok.body));
     assert.deepEqual(ok.body.data.config, { trigger: "auto", driver: "tabbit-cli", executorSessionId: "session-exec", baseUrl: "http://127.0.0.1:3250" });
@@ -128,6 +130,7 @@ test("自动触发：最后一个任务报完工才建运行；先报的不建�
     assert.equal(last.e2eRun.delivered, undefined, "手动驱动没有执行器，不通知");
     const runs = await runsOf(c, w);
     assert.equal(runs.length, 1);
+    assert.equal(runs[0].executorUnavailable, true, "自动匹配失败的原因随运行保存");
     assert.deepEqual([runs[0].status, runs[0].total, runs[0].designVersion], ["queued", 3, 1]);
     assert.equal(c.app.followups.length, 0);
     assert.equal((await reqView(c, w)).stage, "accept", "任务全完工、运行没结论 → 验收");
@@ -202,6 +205,7 @@ test("从验收按钮启动使用项目配置的执行器，双击只派发一�
     assert.equal(run.driver, "tabbit-cli");
     assert.equal(run.cases[0].title, "打开截图");
     assert.equal(delivered.status, "sent");
+    assert.deepEqual(run.summary.delivery, delivered);
     assert.equal(c.app.followups.length, 1);
     assert.equal(c.app.followups[0].to, "session-exec");
     assert.ok(c.app.followups[0].text.includes(run.runId));
@@ -223,7 +227,8 @@ test("交给执行器：非手动驱动 + 配了执行器 → 运行建出后消
     assert.match(text, /需求「表单导入」 · 设计版本 v1 · 驱动 tabbit-cli/);
     assert.match(text, /被测地址：http:\/\/127\.0\.0\.1:3250/);
     assert.match(text, /c1\s+上传并识别表头/);
-    assert.match(text, /whales_e2e_report/);
+    assert.match(text, /开始每条用例时.*whales_e2e_report.*running/);
+    assert.deepEqual((await runsOf(c, w))[0].delivery, res.e2eRun.delivered, "重新打开验收页时仍能看到通知状态");
     const handoffs = (await c.app.call("GET", `/handoffs?projectId=${c.projectId}`)).body.data.entries;
     assert.ok(handoffs.some((h) => h.kind === "e2e-run" && h.to === "session-exec" && h.runId === res.e2eRun.runId), "进发送记录");
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
@@ -235,7 +240,9 @@ test("交给执行器：非手动驱动 + 配了执行器 → 运行建出后消
     c2.app.offline.add("session-exec");
     const res = await done(c2, w.ids[0]);
     assert.deepEqual([res.e2eRun.delivered.status, res.e2eRun.delivered.reason], ["failed", "not-running"], "执行器不在线如实说没送到");
-    assert.equal((await runsOf(c2, w)).length, 1, "运行已建出，可以手动唤醒执行器");
+    const runs = await runsOf(c2, w);
+    assert.equal(runs.length, 1, "运行已建出，可以手动唤醒执行器");
+    assert.deepEqual(runs[0].delivery, res.e2eRun.delivered);
     assert.equal(c2.app.followups.length, 0);
   } finally { await c2.app.close(); rmSync(c2.dir, { recursive: true, force: true }); }
 });
@@ -421,5 +428,71 @@ test("确认条目只汇总本版测试、截图和任务回报，v1 正在运�
     await call("POST", runPath(final.runId) + "/finish", {});
     assert.equal(await state(), "passed");
     assert.equal((await items()).find((r) => r.id === contract).tests[0].runId, final.runId);
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("自动指派普通任务，手动覆盖；验收只交给具有该驱动和回报工具的在线成员", async () => {
+  const c = await base();
+  try {
+    const call = async (method, path, body) => (await c.app.call(method, path, body, c.token)).body;
+    await call("PUT", "/briefs/session-b", { duty: "负责后端接口" });
+    const task = (await call("POST", "/tasks", { projectId: c.projectId, subject: "后端接口" })).data.task;
+    const cmd = extra => call("POST", "/tasks/" + task.taskId + "/commands", { projectId: c.projectId, action: "assign-and-dispatch", ...extra });
+    const preview = await call("GET", c.b + "/assignment?task=" + task.taskId);
+    assert.equal(preview.data.choice.sessionId, "session-b");
+    assert.equal((await cmd({ expectedRevision: 1 })).data.task.ownerSessionId, "session-b");
+    assert.equal((await cmd({ expectedRevision: 2, owner: "session-a" })).data.task.ownerSessionId, "session-a");
+    assert.deepEqual(c.app.followups.map(x => x.to), ["session-b", "session-a"]);
+    c.app.catalogs.set("session-b", ["read", "whales_requirement"]);
+    c.app.catalogs.set("session-exec", ["edit", "whales_requirement"]);
+    await call("PUT", "/briefs/session-b", { duty: "负责前端页面" });
+    await call("PUT", "/briefs/session-exec", { duty: "负责前端页面" });
+    assert.equal((await call("GET", c.b + "/assignment?scope=frontend")).data.choice.sessionId, "session-exec");
+    const w = await withRequirement(c, 1);
+    c.app.catalogs.set("session-b", ["kimi_cu_observe", "whales_e2e_report"]);
+    c.app.catalogs.set("session-exec", ["kimi_cu_observe", "kimi_cu_act", "whales_e2e_report"]);
+    const { e2eRun } = await done(c, w.ids[0]);
+    assert.equal(e2eRun.driver, "computer-use");
+    assert.equal(e2eRun.delivered.sessionId, "session-exec");
+    assert.equal(c.app.followups.at(-1).to, "session-exec");
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("运行详情只返回本次通知对应轮次的活动，工具结果不能算作用例通过", async () => {
+  const c = await base();
+  try {
+    const request = async (method, path, body, token = c.token) => (await c.app.call(method, path, body, token)).body.data;
+    await request("PUT", c.b + "/e2e-config", { driver: "computer-use", executorSessionId: "session-exec" });
+    const { requirement } = await request("POST", c.b + "/requirements", { title: "检查导入" });
+    const { run } = await request("POST", c.b + "/requirements/" + requirement.reqId + "/e2e", {});
+    const url = c.b + "/e2e/" + run.runId;
+    const read = async () => (await request("GET", url)).run;
+    const messageId = c.app.followups.at(-1).messageId;
+    assert.equal(run.delivery.messageId, messageId);
+    const events = [];
+    c.app.logs.set("session-exec", events);
+    function event(type, data) { events.push({ type, data, time: Date.now(), seq: events.length }); }
+    event("turn/start", { turn: 1 });
+    event("tool/call", { turn: 1, callId: "unrelated", name: "edit" });
+    assert.equal((await read()).executorActivity, undefined);
+    event("turn/end", { turn: 1 });
+    event("turn/start", { turn: 2 });
+    event("user/message", { source: { kind: "user" }, id: messageId });
+    assert.equal((await read()).executorActivity.stage, "received");
+    event("user/message", { source: { kind: "runtime-context" } });
+    event("step/start", { turn: 2, step: 2 });
+    event("tool/call", { turn: 2, step: 2, callId: "observe", name: "kimi_cu_observe", arguments: { private: "example" } });
+    let detail = await read();
+    assert.equal(detail.executorActivity.tool, "kimi_cu_observe");
+    assert.equal(detail.executorActivity.stage, "tool");
+    assert.equal(JSON.stringify(detail.executorActivity).includes("private"), false);
+    assert.equal(detail.summary.passed, 0);
+    assert.equal((await c.app.call("GET", url)).body.data.run.executorActivity, undefined);
+    event("tool/result", { turn: 2, step: 2, message: { toolCallId: "observe", isError: true } });
+    assert.equal((await read()).executorActivity.stage, "toolError");
+    event("turn/end", { turn: 2 });
+    event("turn/start", { turn: 3 });
+    event("tool/call", { turn: 3, callId: "other", name: "edit" });
+    assert.equal((await read()).executorActivity.stage, "ended");
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
 });

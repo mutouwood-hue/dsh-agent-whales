@@ -43,9 +43,9 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 
 用户在原对话明确说「可以了，开始实现」时，以宿主提供的确认结果为准。确认成功后在本轮开工。目标不明确时在对话里问是哪条需求。用 `whales_requirement` 的 `basis_get` 读取完整 PRD、技术文档、验收点和画板。拆任务时把相关的 `referenceIds` 填入提案项的 `basisRefs`。接普通工单的新对话用 `basis_get` 加开工消息里的 `taskId` 读取任务固定版本。需要看具体交互或样式时，再传 `sources` 中的文件名作为 `source`，按 `nextOffset` 续读。按任务约束实施，保留文档中标注的待定事项。
 
-回报普通任务或前端交接任务时，用该任务的 `revision` 和 `handoff_report` 提交。每份实现文件、测试或截图都可在 `report.artifacts` 写入 `ref`、实际观察 `note` 和对应的 `checkIds`。从本任务版本的 `verificationItems` 选条目；任务指定了 `basisRefs` 时，只关联它负责的条目或来源。任务完成后，验收页会分别显示交付材料和本版用例的验证结果。
+回报普通任务或开发交接任务时，用该任务的 `revision` 和 `handoff_report` 提交。每份实现文件、测试或截图都可在 `report.artifacts` 写入 `ref`、实际观察 `note` 和对应的 `checkIds`。从本任务版本的 `verificationItems` 选条目；任务指定了 `basisRefs` 时，只关联它负责的条目或来源。任务完成后，验收页会分别显示交付材料和本版用例的验证结果。
 
-收到「已确认的前端设计」后，用 `whales_requirement` 的 `handoff_get` 加任务 ID 读取确认稿、源码目录和当前版本。看到 `reviewPending`，或 `currentVersion` 已高于交接的 `version` 时，先在回复里说明版本变动，按用户新确认的交接继续。用 `handoff_report` 提交 `taskId`、`expectedRevision` 和 `report`。进度用 `draft`，完工用 `done`，在 `artifacts` 附文件路径或预览链接。
+收到开发开工消息后，用 `whales_requirement` 的 `handoff_get` 加任务 ID 读取开发范围、确认稿、源码目录和当前版本。按分配的前端、后端或前后端范围实施。看到 `reviewPending`，或 `currentVersion` 已高于交接的 `version` 时，先在回复里说明版本变动，按用户新确认的交接继续。用 `handoff_report` 提交 `taskId`、`expectedRevision` 和 `report`。进度用 `draft`，完工用 `done`，在 `artifacts` 附文件路径或预览链接。
 
 ## 3. 画布：只读
 

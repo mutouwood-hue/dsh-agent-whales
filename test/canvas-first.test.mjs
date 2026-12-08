@@ -635,9 +635,10 @@ test("提案卡：组建方案在确认前就列出将新建的对话与 preset�
   installDocumentStub();
   const t = loaded.plugin.__test;
   const proposal = {
-    proposalId: "prop-1", version: 1, leadSessionId: "m", items: [{ key: "T1", title: "导入接口" }],
+    proposalId: "prop-1", projectId: "p1", version: 1, basisVersion: 3, leadSessionId: "m",
+    items: [{ key: "T1", title: "导入接口" }, { key: "T2", title: "导入面板", blockedByKeys: ["T1"] }],
     conversations: [{ key: "be", title: "后端", duty: "写接口", agentPreset: "dsh-agent-whales-worker" }, { key: "fe", title: "前端", duty: "" }],
-    locked: true, confirmed: { version: 1, created: [], conversations: [{ key: "be", sessionId: "s-1" }] }
+    locked: true, confirmed: { version: 1, created: [{ key: "T1", taskId: "task1" }], failed: [{key: "T2", status: "failed"}], conversations: [{ key: "be", sessionId: "s-1" }] }
   };
   await withFetch(() => ok({ proposal }), async () => {
     await t.wbCache.read("/proposals?leadSessionId=m").catch(() => {});
@@ -649,6 +650,14 @@ test("提案卡：组建方案在确认前就列出将新建的对话与 preset�
     const text = texts(banners[0]);
     assert.ok(text.indexOf("✓ 后端（dsh-agent-whales-worker） · 写接口") >= 0, text);
     assert.ok(text.indexOf("· 前端[proposal.conversation.defaultPreset]") >= 0, text);
+    const cardText = texts(view.tree);
+    for (const label of ["[proposal.confirmed]", "[proposal.basis]", "[proposal.next]", "[tasks.col.blockedBy] T1"]) {
+      assert.ok(cardText.includes(label), cardText);
+    }
+    const items = [];
+    collect(view.tree, items, (node) => node.props.className === "daw-wb-todo");
+    assert.ok(texts(items[0]).includes("[event.state.opened]"));
+    assert.ok(!texts(items[1]).includes("[event.state.opened]"));
     t.wbCache.reset();
   });
 });

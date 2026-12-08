@@ -28,6 +28,7 @@
     "lib/prototype-vocab.js",
     "lib/prototype-layout.js",
     "lib/auto-dispatch.js",
+    "lib/assignment.js",
     "lib/proactive.js",
     "lib/requirements.js",
     "lib/e2e.js",
