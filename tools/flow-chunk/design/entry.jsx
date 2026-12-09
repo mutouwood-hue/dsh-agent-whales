@@ -166,12 +166,12 @@ function createSandboxHost(frame, options) {
 	}
 	return {
 		init, render,
-		capture: async function () {
+		capture: async function (review = false) {
 			if (!ready || destroyed || captureRequest) throw new Error("预览尚未就绪");
 			const id = nextNonce();
 			const result = await waitFor((done) => {
 				captureRequest = { id, done };
-				frame.contentWindow.postMessage({ type: "capture", nonce, requestId: id, code: CAPTURE_CODE }, "*");
+				frame.contentWindow.postMessage({ type: "capture", nonce, requestId: id, code: CAPTURE_CODE, review }, "*");
 			}, "导出图片超时");
 			captureRequest = null;
 			if (result.error || !/^data:image\/png;base64,[A-Za-z0-9+/]/.test(result.url || "")) throw new Error(result.error || "没有生成 PNG 图片");
@@ -798,6 +798,9 @@ export function DesignArtboardNode(props) {
 	const current = linked ? linked.id : artboardId;
 	const currentData = linked ? linked.meta : data;
 	const currentTitle = currentData.title || (linked ? current : title);
+	const [observation, setObservation] = useState(null);
+	const auditKey = JSON.stringify([projectId, current, currentData.sourceHash, renderRevision]);
+	const issues = observation?.key === auditKey ? observation.issues : [];
 	const width = currentData.width === "mobile" ? "mobile" : "desktop";
 	const viewport = useRef(null);
 	const availableWidth = usePreviewWidth(viewport);
@@ -849,6 +852,13 @@ export function DesignArtboardNode(props) {
 			)
 		),
 		navNote ? React.createElement("div", { role: "status", style: { padding: "6px 10px", color: "var(--daw-warn, #b45309)", fontSize: 12 } }, navNote) : null,
+		issues.length > 0 && <details key={auditKey} className="nodrag nowheel" style={{ background: "var(--daw-surface, #fff)", color: "var(--daw-warn, #b45309)", padding: "5px 10px", fontSize: 12, flexShrink: 0, maxHeight: 132, overflow: "auto" }}>
+			<summary style={{ cursor: "pointer" }}>布局自检 · {issues.length} 处待核对</summary>
+			<ul style={{ margin: "5px 0", paddingInlineStart: 18 }}>
+				{issues.map((issue, i) => <li key={i}>{issue}</li>)}
+			</ul>
+			<span>可直接修改或标注，重新渲染后复查。</span>
+		</details>,
 		React.createElement("div", {
 			ref: props.review ? viewport : undefined,
 			className: rail ? "daw-board-preview nodrag nowheel" : "nodrag nowheel",
@@ -856,6 +866,11 @@ export function DesignArtboardNode(props) {
 		}, React.createElement(SandboxPreview, {
 			renderRevision, projectId, kind: "artboard", id: current, title: currentTitle, packId: props.data?.packId || currentData.packId || data.packId, token,
 			entry: { key: current + "-0", props: {} }, sourceHash: currentData.sourceHash, width, scale,
+			onReport: (result) => {
+				const issues = Array.isArray(result.audit?.issues) ? result.audit.issues.slice(0, 8)
+					.filter(issue => typeof issue?.detail === "string").map(issue => issue.detail.slice(0, 160)) : [];
+				setObservation({ key: auditKey, issues });
+			},
 			onNavigate: goTo, interactive: true, mode, onChanged: props.data?.onDesignChanged || data.onDesignChanged, exportRef, exportLabels
 		})), frameBox.handle
 	);
@@ -1062,20 +1077,40 @@ export function useDesignLive(projectId, token, options) {
 			const id = kind === "artboard" ? target.artboardId : target.name;
 			try {
 				invalidateEntity(projectId, kind, id);
-				const compiled = await loadCompiled(projectId, kind, id, 0, token, [], opts.packId);
+				const frozen = request.kind === "capture-confirmed";
+				// A frozen reference must never fall back to the mutable project.
+				const compiled = frozen ? target.snapshot : await loadCompiled(projectId, kind, id, 0, token, [], opts.packId);
 				if (compiled === null || compiled.code === "") {
 					await postResult({ requestId: request.requestId, ok: false, error: "拿不到编译产物" });
 					return;
+				}
+				if (target.sourceHash && target.sourceHash !== compiled.meta?.sourceHash) throw new Error("画板已更新，请核对最新画板");
+				const width = PAGE_WIDTH[compiled.meta?.width === "mobile" ? "mobile" : "desktop"];
+				frame.style.width = hidden.style.width = width + "px";
+				// A dedicated browsing context prevents React state and old style
+				// sheets leaking between writes or into the reference capture.
+				if (kind === "artboard" || target.capture) {
+					host?.destroy();
+					host = null;
 				}
 				await ensureHost(compiled.packId || opts.packId || "shadcn");
 				const examples = Array.isArray(compiled.meta?.examples) ? compiled.meta.examples : [];
 				const result = await host.render({
 					name: id,
 					code: compiled.code,
+					isBoard: kind === "artboard",
 					props: examples[Number(request.exampleIndex) || 0] || {},
 					dependencies: (compiled.deps || []).map((dep) => ({ name: dep.name, code: dep.code }))
 				});
+				let png;
+				if (result.ok && (frozen || target.capture)) {
+					try {
+						const shot = await host.capture(true);
+						if (shot.url.length <= 7_000_000) png = shot.url;
+					} catch { /* Keep the DOM results even when capture is unavailable. */ }
+				}
 				await postResult({
+					png, audit: result.audit,
 					requestId: request.requestId,
 					ok: result.ok !== false,
 					error: result.error || "",

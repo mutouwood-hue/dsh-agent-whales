@@ -812,3 +812,59 @@ test("项目待办同时列出主会话审批和临时子会话的问题，并�
     } finally { mount(() => null, {}); api.wbCache.reset(); }
   });
 });
+
+test("主对话运行时默认插话、快捷键排队，失败保留草稿，不改官方草稿", async () => {
+  installDocumentStub();
+  const { shim, mount } = createMount({ effects: true });
+  const { plugin } = loadPlugin({ react: shim });
+  const { WbSessionComposer } = plugin.__test;
+  const { log, actions } = fakeActions();
+  const calls = [];
+  let okSend = true, running = true;
+  const host = { sessionId: "s", async prompt(parts, mode) { calls.push([parts[0].text, mode]); return { ok: okSend }; } };
+  plugin.apply({ effect() {}, slots:{ inject() {} }, sessions:{ binding: id => id === "s" ? { session: host } : undefined } });
+  const props = { t: KEY, wbCanvasMain: true, wbExpectedSessionId: "s", sessionId: "s", inputActions: actions,
+    wbPreview: { data: { rows: [] } }, useSession: sel => sel({ running, queue: [] }) };
+  const v = mount(WbSessionComposer, props);
+  const input = () => byTag(v.tree, "textarea")[0].props;
+  async function type(text, keys) {
+    input().onChange({ target: { value: text } });
+    v.rerender();
+    input().onKeyDown({ key: "Enter", ...keys });
+    await v.settle();
+  }
+  await type("补充");
+  await type("稍后", { ctrlKey: true });
+  await type("也稍后", { metaKey: true });
+  await type("换行", { shiftKey: true });
+  await type("拼音", { nativeEvent: { isComposing: true } });
+  running = false;
+  okSend = false;
+  await type("失败草稿");
+  assert.deepEqual(calls, [["补充","steer"],["稍后","queue"],["也稍后","queue"],["失败草稿","queue"]]);
+  assert.equal(input().value, "失败草稿");
+  assert.deepEqual(log, []);
+});
+
+test("画布按官方队列 ID 编辑、插话和删除，忽略已插话项和并发变化", async () => {
+  const { shim, mount } = createMount({ effects: true });
+  const { WbHostQueue } = loadPlugin({ react: shim }).plugin.__test;
+  let error = "";
+  const rows = [{ id: "first", placement: "steering", content: [] }, { id: "second", placement: "queued", content: [{ type:"text", text:"原文" }] }];
+  const calls = [];
+  const session = { getSnapshot: () => ({ queue: rows }), updateQueue: async (...args) => { calls.push(args); return { ok: true }; } };
+  const view = mount(WbHostQueue, { t: KEY, session, rows, running: true, error: value => { error = value; } });
+  const click = async key => { await buttonByText(view.tree, "chat." + key).props.onClick(); view.rerender(); };
+  await click("edit");
+  byTag(view.tree, "textarea")[0].props.onChange({ target: { value:"修订" } });
+  view.rerender();
+  await click("save");
+  await click("steer");
+  await click("remove");
+  assert.deepEqual(calls, [["second", { kind:"edit", content:[{ type:"text", text:"修订" }] }],["second",{kind:"steer"}],["second",{kind:"remove"}]]);
+  await click("edit");
+  rows[1].content[0].text = "已在官方修改";
+  await click("save");
+  assert.equal(calls.length, 3);
+  assert.match(error, /changed/);
+});
