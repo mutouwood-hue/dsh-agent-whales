@@ -90,3 +90,7 @@ import "./design-chunk-runnable.test.mjs";
 import "./design-render.test.mjs";
 import "./proactive.test.mjs";
 import "./ui-controls.test.mjs";
+import "./design-visual.test.mjs";
+import "./visual-http.test.mjs";
+import "./visual-review-ui.test.mjs";
+import "./visual-tools.test.mjs";

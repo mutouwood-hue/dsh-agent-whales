@@ -16,14 +16,20 @@ async function boot() {
   const offline = new Set();
   const catalogs = new Map();
   const logs = new Map();
+  const reviews = [];
   const ctx = {
     get(name) {
       if (name === "webServer") return { register: (route) => { routes.push(route); return () => {}; } };
       if (name === "sessions") return { list: () => [], get: (id) => (["session-a", "session-b", "session-exec"].includes(id) ? { id, title: id, running: true, session: { id } } : undefined) };
       if (name === "agents") return {
-        get: (id) => (offline.has(id) ? undefined : { id, status: "running", session: { id, events: logs.get(id) || [] }, followup: (message) => { followups.push({ to: id, messageId: message.id, text: message && message.content && message.content[0] ? message.content[0].text : "" }); } }),
+        get: (id) => (offline.has(id) ? undefined : { id, status: "running", session: { id, requestHeader: () => ({ config: {provider:"mock",model:"review"} }), events: logs.get(id) || [] }, followup: (message) => { followups.push({ to: id, messageId: message.id, text: message && message.content && message.content[0] ? message.content[0].text : "" }); } }),
         list: () => []
       };
+      if (name === "attachments") return { saveImages: async images => images.map(() => ({ attachmentId:"mock" })) };
+      if (name === "llm") return { async *stream() {
+        yield { type:"text-delta", text: JSON.stringify(reviews.shift() || {verdict:"passed",summary:"已核对原型",findings:[]}) };
+        yield { type:"finish", reason: {kind:"stop"} };
+      } };
       if (name === "sessionPersistence") return { stat: () => undefined };
       if (name === "tools") return { register: (tool) => { tools[tool.name] = tool; return () => {}; }, schemas: agent => (catalogs.get(agent?.id) || []).map(name => ({ name })) };
       return undefined;
@@ -51,7 +57,7 @@ async function boot() {
     return { status: res.status, body: parsed };
   }
   const close = () => new Promise((resolve) => { if (typeof server.closeAllConnections === "function") server.closeAllConnections(); server.close(() => resolve()); });
-  return { call, close, followups, tools, offline, catalogs, logs };
+  return { call, close, followups, tools, offline, catalogs, logs, reviews };
 }
 
 function freshStore() {
@@ -74,7 +80,7 @@ async function base() {
 }
 
 /** 需求 + 已确认设计 v1 + 两个任务（负责人 session-b），都还没报完工。 */
-async function withRequirement(c, tasks) {
+async function withRequirement(c, tasks, owners = []) {
   const req = (await c.app.call("POST", `${c.b}/requirements`, { title: "表单导入", acceptance: ["上传并识别表头", "未匹配字段给建议"] }, c.token)).body.data.requirement;
   const canvas = await c.app.call("GET", `/canvas?projectId=${c.projectId}`);
   await c.app.call("POST", "/canvas/elements", { projectId: c.projectId, expectedRevision: canvas.body.data.rev, upsert: [{ id: "proto:main", kind: "prototype", data: { requirementId: req.reqId, title: "导入页", puck: { content: [{ type: "Heading", props: { text: "x" } }] } } }] }, c.token);
@@ -82,14 +88,14 @@ async function withRequirement(c, tasks) {
   const ids = [];
   for (let i = 0; i < (tasks || 2); i += 1) {
     const task = (await c.app.call("POST", "/tasks", { projectId: c.projectId, subject: "T" + (i + 1), requirementId: req.reqId }, c.token)).body.data.task;
-    assert.equal((await c.app.call("POST", `/tasks/${task.taskId}/commands`, { projectId: c.projectId, action: "assign", owner: "session-b", expectedRevision: 1, requestId: "as-" + i }, c.token)).body.code, 200);
+    assert.equal((await c.app.call("POST", `/tasks/${task.taskId}/commands`, { projectId: c.projectId, action: "assign", owner: owners[i] || "session-b", expectedRevision: 1, requestId: "as-" + i }, c.token)).body.code, 200);
     ids.push(task.taskId);
   }
   return { req, ids, runs: `${c.b}/requirements/${req.reqId}/e2e` };
 }
-async function done(c, taskId) {
+async function done(c, taskId, artifacts = []) {
   const task = (await c.app.call("GET", `/tasks?projectId=${c.projectId}`)).body.data.tasks.find((row) => row.taskId === taskId);
-  const res = await c.app.call("PUT", `/tasks/${taskId}/report`, { projectId: c.projectId, expectedRevision: task.revision, report: { status: "done", summary: "ok" } }, c.token);
+  const res = await c.app.call("PUT", `/tasks/${taskId}/report`, { projectId: c.projectId, expectedRevision: task.revision, report: { status: "done", summary: "ok", artifacts } }, c.token);
   assert.equal(res.body.code, 200, JSON.stringify(res.body));
   return res.body.data;
 }
@@ -264,7 +270,7 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     assert.equal((await reqView(c, w)).stage, "accept");
     // 2) 执行器上报：c1 通过，c2 失败（初判 code）并结束
     await tool.execute({ runId: run1, caseId: "c1", status: "passed" }, asExec);
-    await tool.execute({ runId: run1, caseId: "c3", status: "passed" }, asExec);
+    await tool.execute({ runId: run1, caseId: "c3", status: "passed", shots: [shot] }, asExec);
     const reported = await tool.execute({ runId: run1, caseId: "c2", status: "failed", note: "找不到映射建议", diagnosis: { kind: "code", reason: "实现缺失" }, shots: [shot], finish: true }, asExec);
     assert.equal(reported.runStatus, "failed");
     let view = await reqView(c, w);
@@ -291,7 +297,7 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     // 5) 这一轮全部通过 → 需求通过、待办消失；之后再报完工不会重复跑
     const run2 = again.e2eRun.runId;
     await tool.execute({ runId: run2, caseId: "c1", status: "passed" }, asExec);
-    await tool.execute({ runId: run2, caseId: "c3", status: "passed" }, asExec);
+    await tool.execute({ runId: run2, caseId: "c3", status: "passed", shots: [shot] }, asExec);
     await tool.execute({ runId: run2, caseId: "c2", status: "passed", finish: true }, asExec);
     view = await reqView(c, w);
     assert.equal(view.stage, "passed");
@@ -494,5 +500,125 @@ test("运行详情只返回本次通知对应轮次的活动，工具结果不�
     event("turn/start", { turn: 3 });
     event("tool/call", { turn: 3, callId: "other", name: "edit" });
     assert.equal((await read()).executorActivity.stage, "ended");
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("独立视觉复核 → 同一任务自动返工 → 自动重验，连续无改善停止回流，修复后能识别改善和回归", async () => {
+  const c = await base();
+  try {
+    const cfg = { driver: "tabbit-cli", executorSessionId: "session-exec", visualAutoReflow: true };
+    assert.equal((await c.app.call("PUT", c.b + "/e2e-config", cfg, c.token)).body.code, 200);
+    const w = await withRequirement(c, 1);
+    const shot = join(c.dir, "actual.png");
+    writeFileSync(shot, PNG);
+    const failure = { verdict: "failed", summary: "遮挡", findings: [
+      { actual: "按钮被遮挡", expected: "完整展示", severity: "error", rect: {x:.1,y:.1,w:.2,h:.1} }
+    ] };
+    const submit = async (runId, review) => {
+      const report = args => c.app.tools.whales_e2e_report.execute({runId,status:"passed",...args},{ agent:{id:"session-exec"} });
+      await report({caseId:"c1"});
+      await report({caseId:"c2"});
+      c.app.reviews.push(review);
+      await report({caseId:"c3",shots:[shot],frames:[{viewport:"390x844",state:"初始"}],finish:true});
+      return (await c.app.call("GET", c.b + "/e2e/" + runId)).body.data.run;
+    };
+    const first = await submit((await done(c, w.ids[0])).e2eRun.runId, failure);
+    assert.equal(first.reflows[0].automatic, true);
+    assert.equal(first.reflows[0].delivery[0].status, "sent");
+    assert.equal((await reqView(c, w)).rerunPending, true);
+    const next = await submit((await done(c, w.ids[0])).e2eRun.runId, failure);
+    assert.equal(next.results[2].visual.stalled, true);
+    assert.equal(next.reflows.length, 0);
+    assert.equal((await reqView(c, w)).reworkCount, 1);
+    const reflow = c.b + "/e2e/" + next.runId + "/reflow";
+    assert.notEqual((await c.app.call("POST", reflow, {caseIds:["c1"]}, c.token)).body.code, 200);
+    assert.equal((await c.app.call("POST", reflow, {caseIds:["c3"]}, c.token)).body.code, 200);
+    const fixed = await submit((await done(c, w.ids[0])).e2eRun.runId, {verdict:"passed", summary:"已修正",findings:[]});
+    assert.equal(fixed.status, "passed");
+    assert.equal(fixed.results[2].visual.trend, "improved");
+    const more = (await c.app.call("POST", w.runs, {}, c.token)).body.data.run;
+    const broken = await submit(more.runId, failure);
+    assert.equal(broken.results[2].visual.trend, "regressed");
+    assert.equal(broken.results[2].visual.frames[0].trend, "regressed");
+  } finally { await c.app.close(); rmSync(c.dir, {recursive:true,force:true}); }
+});
+
+test("混合验收按条目分发给两位负责人，环境异常保留，最后一人完工才复验", async () => {
+  const c = await base();
+  try {
+    const config = { driver: "tabbit-cli", executorSessionId: "session-exec", implementationAutoReflow: true };
+    assert.equal((await c.app.call("PUT", c.b + "/e2e-config", config, c.token)).body.code, 200);
+    const w = await withRequirement(c, 2, ["session-a", "session-b"]);
+    const evidence = i => [{ kind: "file", ref: "work-" + i, checkIds: ["acceptance:" + i] }];
+    await done(c, w.ids[0], evidence(1));
+    const { runId } = (await done(c, w.ids[1], evidence(2))).e2eRun;
+    const report = args => c.app.tools.whales_e2e_report.execute({ runId, ...args }, { agent: { id: "session-exec" } });
+    c.app.followups.length = 0;
+    for (const i of [1, 2]) await report({ caseId: "c" + i, status: "failed", diagnosis: { kind: "code", reason: "独立缺陷" + i } });
+    await report({ caseId: "c3", status: "error", diagnosis: { kind: "env", reason: "网络断开" }, finish: true });
+    const run = (await c.app.call("GET", c.b + "/e2e/" + runId)).body.data.run;
+    assert.deepEqual(run.triage.groups.map(g => g.kind), ["sent", "sent", "env"]);
+    assert.deepEqual(run.results.slice(0, 2).map(r => r.reflowedTaskId), w.ids);
+    assert.equal(run.reflows.length, 1);
+    assert.equal(c.app.followups.length, 2);
+    for (const [i, id] of ["session-a", "session-b"].entries()) {
+      const text = c.app.followups.find(m => m.to === id).text;
+      assert.ok(text.includes("独立缺陷" + (i + 1)));
+      assert.ok(!text.includes("独立缺陷" + (2 - i)) && !text.includes("网络断开"));
+    }
+    await done(c, w.ids[0], evidence(1));
+    assert.equal((await runsOf(c, w)).length, 1);
+    assert.ok((await done(c, w.ids[1], evidence(2))).e2eRun);
+    assert.equal((await runsOf(c, w)).length, 2);
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("归属不明的重复失败只展示一组，手动选择任务时核对版本，禁止广播", async () => {
+  const c = await base();
+  try {
+    const w = await withRequirement(c, 2);
+    await done(c, w.ids[0]);
+    const { runId } = (await done(c, w.ids[1])).e2eRun;
+    const path = c.b + "/e2e/" + runId;
+    const post = (suffix, body) => c.app.call("POST", path + suffix, body, c.token).then(r => r.body);
+    for (const caseId of ["c1","c2"]) {
+      const result = (await c.app.call("PUT", path + "/results/" + caseId, { status: "failed", note: "表格截断", diagnosis: { kind: "code", reason: "缺少滚动条" } }, c.token)).body;
+      assert.equal(result.code, 200, result.msg);
+    }
+    await c.app.call("PUT", path + "/results/c3", { status: "passed" }, c.token);
+    const finished = await post("/finish", {});
+    assert.equal(finished.code, 200, finished.msg);
+    const { groups, tasks } = finished.data.run.triage;
+    assert.equal(groups[0].reason, "ambiguous");
+    assert.deepEqual(groups[0].caseIds, ["c1","c2"]);
+    const caseIds = groups[0].caseIds;
+    assert.notEqual((await post("/reflow", { caseIds })).code, 200);
+    const assignments = caseIds.map(caseId => ({ caseId, taskId: tasks[0].taskId, revision: tasks[0].revision }));
+    assert.notEqual((await post("/reflow", { caseIds, assignments: [{...assignments[0], revision: 0}] })).code, 200);
+    const result = await post("/reflow", { caseIds, assignments });
+    assert.equal(result.code, 200, result.msg);
+    assert.deepEqual(result.data.reopenedTaskIds, [tasks[0].taskId]);
+  } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
+});
+
+test("同一负责人收到一条含两个任务的反馈，不自动发送存疑的实现诊断", async () => {
+  const c = await base();
+  try {
+    const config = { driver: "tabbit-cli", executorSessionId: "session-exec", implementationAutoReflow: true };
+    await c.app.call("PUT", c.b + "/e2e-config", config, c.token);
+    const w = await withRequirement(c, 2);
+    const evidence = i => [{ kind: "file", ref: "test-" + i, checkIds: ["acceptance:" + i] }];
+    await done(c, w.ids[0], evidence(1));
+    const { runId } = (await done(c, w.ids[1], evidence(2))).e2eRun;
+    c.app.followups.length = 0;
+    for (const i of [1,2,3]) await c.app.tools.whales_e2e_report.execute({
+      runId, caseId: "c" + i, status: "failed", finish: i === 3,
+      diagnosis: { kind: "code", reason: i === 3 ? "疑似异常" : "字段错误" + i }
+    }, { agent: { id: "session-exec" } });
+    const detail = (await c.app.call("GET", c.b + "/e2e/" + runId)).body.data.run;
+    assert.equal(detail.triage.groups.at(-1).kind, "review");
+    assert.equal(c.app.followups.length, 1);
+    assert.match(c.app.followups[0].text, /字段错误1[\s\S]*字段错误2/);
+    assert.doesNotMatch(c.app.followups[0].text, /疑似异常/);
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
 });

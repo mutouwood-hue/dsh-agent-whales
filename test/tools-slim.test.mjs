@@ -15,7 +15,7 @@ const plugin = await import("../lib/index.js");
 const here = dirname(fileURLToPath(import.meta.url));
 process.env.DSH_AGENT_WHALES_PRESET_DIR = mkdtempSync(join(tmpdir(), "aw-slim-presets-"));
 
-const WHALES_14 = ["whales_brief_read", "whales_brief_write", "whales_canvas_inspect", "whales_design_read", "whales_design_write", "whales_e2e_report", "whales_flow_draw", "whales_flow_read", "whales_propose_tasks", "whales_prototype_draw", "whales_requirement", "whales_visit_list", "whales_visit_read", "whales_visit_send"];
+const WHALES_15 = ["whales_brief_read", "whales_brief_write", "whales_canvas_inspect", "whales_design_read", "whales_design_write", "whales_e2e_report", "whales_flow_draw", "whales_flow_read", "whales_propose_tasks", "whales_prototype_draw", "whales_requirement", "whales_visit_list", "whales_visit_read", "whales_visit_send", "whales_visual"];
 const REMOVED = ["whales_canvas_list", "whales_canvas_layout", "whales_canvas_link", "whales_canvas_unlink", "whales_visit_resume", "whales_visit_trace"];
 
 function assertLossless(value, label) {
@@ -98,10 +98,10 @@ async function withApp(options, run) {
 
 // ── 清单 ─────────────────────────────────────────────────────────────────────
 
-test("工具清单：恰好 14 个 whales_* 工具；被合并 / 删除的 6 个不再注册；每个工具都有 render 并返回 text block", async () => {
+test("工具清单：恰好 15 个 whales_* 工具；被合并 / 删除的 6 个不再注册；每个工具都有 render 并返回 text block", async () => {
   await withApp({}, async ({ app }) => {
     const names = Object.keys(app.tools).filter((n) => n.startsWith("whales_")).sort();
-    assert.deepEqual(names, WHALES_14);
+    assert.deepEqual(names, WHALES_15);
     for (const gone of REMOVED) assert.equal(app.tools[gone], undefined, gone + " 不应再注册");
     for (const name of names) {
       const blocks = app.tools[name].output.render({}, {});

@@ -238,6 +238,7 @@ test("回流·设计问题 / 需求问题：作废设计确认回到设计、发
     assert.equal(q.body.code, 200, JSON.stringify(q.body));
     assert.deepEqual(q.body.data.delivered.map((x) => [x.role, x.status, x.reason]), [["composer", "failed", "not-running"]], "没送到就如实说");
     view = await reqView(c);
+    assert.deepEqual((await c.app.call("GET", r2.rb)).body.data.run.triage.undelivered, q.body.data.delivered);
     assert.equal(view.reworkCount, 2, "消息没送到，回流状态也已落库");
     assert.deepEqual(view.feedback.map((f) => f.to), ["design", "requirement"]);
   } finally { await c.app.close(); rmSync(c.dir, { recursive: true, force: true }); }
