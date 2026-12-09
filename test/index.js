@@ -94,3 +94,4 @@ import "./design-visual.test.mjs";
 import "./visual-http.test.mjs";
 import "./visual-review-ui.test.mjs";
 import "./visual-tools.test.mjs";
+import "./canvas-knowledge.test.mjs";

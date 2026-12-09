@@ -387,6 +387,16 @@ Composer（主对话）。Agent ↔ Agent 是**无向关联线**（项目 `links
 **主题**默认浅色，设置里可切暗色；两套 token 一一对应（`WB_TOKENS`），组件只引用
 `var(--daw-*)`，切主题即换色，没有第二套组件。
 
+### 画布协作背景与主对话插话
+
+主对话忙碌时，Enter 或「插话」把补充说明送到下一个执行步骤。正在执行的工具会继续运行。用 Cmd/Ctrl+Enter 或「排队」留到下一轮，Shift+Enter 换行。画布和官方输入框共用宿主队列，支持按条插话和删除，单段纯文本还可以编辑。提交失败会保留画布草稿。
+
+把对话加入项目或引用到画布后，插件按主对话的读取权限整理对话简报、任务、首尾消息和近期执行轨迹。在对话卡或工具栏点「协作背景」可查看来源、整理时间、权限，重新整理或补充分工。只读引用保持只读。已有画布首次打开会补齐缺失的摘要。
+
+「背景更新模型」默认跟随主对话。每次更新优先读主对话当前模型，离线时读取该对话最近一次模型配置。也可以从宿主提供的模型列表为本项目单独指定，再切回跟随。切换会重新整理本项目的关联对话。模型会接收整理所需的文本片段，可能产生调用费用。自动摘要按项目和会话保存在本机 `canvas-knowledge.json`，保留证据编号，独立于确认稿、项目简报和对话简报。无有效来源时显示失败并保留旧摘要。
+
+对话回合结束、任务或简报变更会触发更新。普通进展静默保存，新增关联、权限变化、影响主任务的重要结论、共同阻塞和任务写入范围冲突会通知主对话。运行中走插话，空闲且支持注入的宿主在下次执行时读取，离线时等待主对话恢复。移除关联后停止更新并清理已失去读取权限的摘要，已经提交到对话的消息不会撤回。主对话可用 `whales_brief_read` 查看协作索引，指定 `sessionId` 查看详细摘要，沿用简报预算。
+
 ### 画布优先（PRD v2.2 九（续二）· 波次 1，2026-11-17）
 
 用户不必先开 DSH 对话：项目列表的主按钮是「**✦ 从画布开始**」，写下目标点发送 →
@@ -399,7 +409,7 @@ Enter 发送、Shift+Enter 换行、输入法组合中不发，「在对话中�
   `whales.canvas.session`，渲染器因此下发 `SessionProvider` + `renderSlot`；
   `ctx.sessions.retain(mainSessionId, {source: "whalesCanvas"})` 拿引用 →
   `SessionProvider session={ref}` → 子槽组件 `WbSessionComposer` 拿到该会话的
-  `inputActions` / `useSession` / `useInput`。发送 = `setDraft` + `submit`，与官方输入框同一条提交链。
+  `inputActions` / `useSession` / `useInput`。画布主对话通过绑定的 `session.prompt` 提交，宿主不支持时回退到 `setDraft` + `submit` 排队。
   官方 `ui-subagent` 右侧栏对话是同一做法（源码逐字核实）。卸载即 `release`。
 - **回复怎么上画布**：新路由 `GET /sessions/:id/messages?limit=`（只读、无 token），
   走 `sessionQuery.readSession` 折叠 user/assistant 文本行，单条 4000 字封顶、最多 40 条；
@@ -904,11 +914,12 @@ PRD 和技术文档分别使用 `whales-prd` 和 `whales-technical-doc`。后台
   本期的结论是**不做**，简报/report/事件明细继续纯文本展示。上游 leader-agent 的 AGENTS.md
   说「基线里的宿主包可直接复用」，与宿主自己的规则冲突，以宿主为准。
 
-### 工作台新增的路由（都在 `/agent-whales/api` 前缀下，读操作不需要 token）
+### 工作台新增的路由（都在 `/agent-whales/api` 前缀下，读操作除另有说明外不需要 token）
 | 路由 | 方法 | 作用 |
 |---|---|---|
 | `/projects` · `/projects/:id` | `GET` | 项目列表 / 单项目（成员、关联线、简报） |
 | `/projects/:id/members` · `/members/:sid` | `POST` / `DELETE` | 加入 / 移除项目对话（一个对话只能属于一个项目，`40701`；移除会记入 `dismissed`） |
+| `/projects/:id/knowledge` | `GET` / `POST` | 读取摘要、同步历史关联、重新整理或切换背景模型，读写均需同源 token |
 | `/projects/:id/adopt` | `POST` | 子会话自动入项目的兜底：把父会话在本项目里的子会话收进来（带 token） |
 | `/projects/:id/dependencies` | `POST` | 画布依赖线（实线）落库：`{from, to, action: add\|remove}` → 任务 `blockedBy`，成环 40705（带 token） |
 | `/projects/:id/references` | `GET` | 文件 / 外部引用节点：会话日志读写路径 + report 产物 + 用户 @ 与链接（只读） |

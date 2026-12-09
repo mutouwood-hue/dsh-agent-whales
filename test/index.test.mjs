@@ -5362,3 +5362,60 @@ describe("办公室实时子 agent 名册", () => {
   });
 
 });
+
+test("画布背景：跨项目只读引用自动整理、主对话按需读取、权限撤销和模型选择", async () => {
+  const calls = [], notices = [];
+  let model = "main-v1";
+  const events = [{ type:"user/message", seq:5, data:{ source:{kind:"user"}, content:[{ type:"text", text:"排查移动端" }] } }];
+  const h = m6Harness({
+    agents: { get: id => id === "session-context-main" ? { id, status:"running", session:{ id, requestHeader:()=>({ config:{ provider:"local", model } }) }, steer: msg => notices.push(msg) } : undefined },
+    sessionQuery: { readSession: async () => ({ events }) },
+    llm: {
+      listProviders: () => [{ id:"local", name:"Local" }],
+      listModels: async () => [{ id:"other", name:"Other" }],
+      async *stream(request) {
+        calls.push(request);
+        yield { type:"text-delta", text: JSON.stringify({ duty:"移动端排查", progress:"核查中", refs:["m5","m123"] }) };
+        yield { type:"finish", reason:{kind:"stop"} };
+      }
+    }
+  });
+  await h.token();
+  const created = await h.call("POST", "/agent-whales/api/projects", { name:"协作目标", mainSessionId:"session-context-main" });
+  const project = created.body.data.project.projectId;
+  const source = (await h.call("POST", "/agent-whales/api/projects", { name:"来源", mainSessionId:"session-old" })).body.data.project;
+  const path = "/agent-whales/api/projects/" + project;
+  const url = path + "/knowledge";
+  const ref = { sessionId:"session-old", sourceProjectId:source.projectId };
+  assert.equal((await h.raw("GET",url,{})).status,403);
+  assert.equal((await h.call("POST",path+"/conversation-references",ref)).body.code,200);
+  const read = async () => (await h.call("GET",url)).body.data.rows;
+  async function ready() {
+    for(let i=0;i<150;i++) {
+      const row = (await read())[0];
+      if(row?.status === "ready") return row;
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+    assert.fail(JSON.stringify(await read()));
+  }
+  const row = await ready();
+  assert.equal(row.relay,false);
+  assert.deepEqual(row.refs,["m5"]);
+  assert.equal(calls[0].model,"main-v1");
+  assert.equal(calls[0].sessionId,"session-context-main");
+  assert.equal(notices.length,1);
+  assert.match(notices[0].content[0].text,/只读/);
+  assert.equal(notices[0].source.kind,"agent-message");
+  const brief = () => h.tools.whales_brief_read.execute({sessionId:"session-old"},{agent:{id:"session-context-main"}});
+  assert.match((await brief()).background,/移动端排查/);
+  assert.equal((await h.call("POST",url,{model:{provider:"local",model:"unknown"}})).status,400);
+  await h.call("POST",url,{model:{provider:"local",model:"other"}});
+  assert.equal((await ready()).route.model,"other");
+  model = "main-v2";
+  await h.call("POST",url,{model:null});
+  assert.equal((await ready()).route.model,"main-v2");
+  assert.equal(notices.length,1);
+  await h.call("DELETE",path+"/conversation-references",ref);
+  assert.deepEqual(await read(),[]);
+  await assert.rejects(brief,/40703/);
+});

@@ -29,6 +29,7 @@
     "lib/prototype-layout.js",
     "lib/auto-dispatch.js",
     "lib/assignment.js",
+    "lib/canvas-knowledge.js",
     "lib/proactive.js",
     "lib/requirements.js",
     "lib/e2e.js",
