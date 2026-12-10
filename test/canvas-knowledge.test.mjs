@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCanvasKnowledge, overlap } from "../lib/canvas-knowledge.js";
@@ -19,7 +19,9 @@ function fixture(t) {
     llm: () => ({ listProviders:()=>[{id:"p"}],listModels:()=>[{id:"choice"}],async *stream(req) {
       calls.push(req);
       if (state.hold) await state.hold;
-      yield { type:"text-delta",text: JSON.stringify(state.output) };
+      yield { type:"text-delta",text: state.outputText ?? JSON.stringify(state.output) };
+      if (state.toolCall) yield { type:"tool-call-delta" };
+      if (state.finish) yield { type:"finish",reason:{kind:state.finish} };
     } }),
     notify: (main, text) => posted.push({main,text})
   });
@@ -113,9 +115,79 @@ test("无可核实引用时保留上次摘要，不把模型推测写入背景",
   state.seq++;
   service.event("child","turn/end");
   await service.drain();
-  assert.equal(service.view("p")[0].error,"model");
+  assert.equal(service.view("p")[0].error,"format");
   assert.equal(service.view("p")[0].duty,"核对流程");
   assert.equal(posted.length,1);
+});
+
+test("截断时保留旧摘要，已完整返回且引用有效的 JSON 可写入", async t => {
+  const {service,state,calls,add}=fixture(t);
+  await add();
+  assert.equal(calls[0].maxTokens,4096);
+  const refresh = async () => {
+    await service.action({projectId:"p",mainSessionId:"main"},{refresh:"child"});
+    await service.drain();
+    return service.view("p")[0];
+  };
+  state.finish="max-tokens";
+  state.outputText='{"duty":"半截';
+  const failed = await refresh();
+  assert.equal(failed.error,"truncated");
+  assert.equal(failed.duty,"核对流程");
+  state.outputText='摘要如下\n```json\n{"progress":"已完成核对","refs":["m1"]}\n```\n整理完毕。';
+  const ready = await refresh();
+  assert.equal(ready.status,"ready");
+  assert.equal(ready.progress,"已完成核对");
+  assert.deepEqual(ready.refs,["m1"]);
+  state.toolCall = true;
+  assert.equal((await refresh()).error,"format");
+});
+
+test("模型响应超时后可继续整理，迟到的旧回复不会覆盖新摘要", async t => {
+  const {service,state,graph,row,calls}=fixture(t);
+  const timeout = new AbortController();
+  t.mock.method(AbortSignal,"timeout",ms=>{
+    assert.equal(ms,90_000);
+    return calls.length === 0 ? timeout.signal : new AbortController().signal;
+  });
+  let resume;
+  state.hold=new Promise(resolve=>{resume=resolve;});
+  t.after(()=>resume());
+  graph.push(row);
+  service.reconcile();
+  const drained=service.drain();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls.length,1);
+  timeout.abort();
+  await drained;
+  assert.equal(service.view("p")[0].error,"timeout");
+  state.hold=undefined;
+  state.output={ progress:"新摘要", refs:["m1"] };
+  await service.action({projectId:"p",mainSessionId:"main"},{refresh:"child"});
+  await service.drain();
+  state.output={ progress:"迟到的旧结果", refs:["m1"] };
+  resume();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(service.view("p")[0].progress,"新摘要");
+});
+
+test("打开旧画布会重试历史模型错误一次，新错误保留直到明确重试", async t => {
+  const {service,state,calls,create,file,add}=fixture(t);
+  await add();
+  service.stop();
+  const data=JSON.parse(readFileSync(file,"utf8"));
+  Object.assign(Object.values(data.rows)[0],{status:"error",error:"model"});
+  writeFileSync(file,JSON.stringify(data));
+  state.finish="error";
+  const next=create();
+  t.after(()=>next.stop());
+  const project={projectId:"p",mainSessionId:"main"};
+  assert.equal((await next.action(project,{sync:true})).rows[0].status,"pending");
+  await next.drain();
+  assert.equal(next.view("p")[0].error,"provider");
+  await next.action(project,{sync:true});
+  await next.drain();
+  assert.equal(calls.length,2);
 });
 
 test("相似前缀和有序依赖不会触发写入冲突", () => {

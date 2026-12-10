@@ -5366,7 +5366,13 @@ describe("办公室实时子 agent 名册", () => {
 test("画布背景：跨项目只读引用自动整理、主对话按需读取、权限撤销和模型选择", async () => {
   const calls = [], notices = [];
   let model = "main-v1";
-  const events = [{ type:"user/message", seq:5, data:{ source:{kind:"user"}, content:[{ type:"text", text:"排查移动端" }] } }];
+  const events = [
+    { type:"user/message", seq:5, data:{ source:{kind:"agent-message"}, content:[{ type:"text", text:"排查移动端" }] } },
+    { type:"turn/start", seq:6, data:{ turn:1 } },
+    { type:"user/message", seq:7, data:{ source:{kind:"agent-message"}, content:[{ type:"text", text:"【画布自动更新】旧自动通知" }] } },
+    { type:"user/message", seq:8, data:{ source:{kind:"runtime-context"}, content:[{ type:"text", text:"宿主上下文" }] } }
+  ];
+  assert.deepEqual(host.foldMessages(events),[]);
   const h = m6Harness({
     agents: { get: id => id === "session-context-main" ? { id, status:"running", session:{ id, requestHeader:()=>({ config:{ provider:"local", model } }) }, steer: msg => notices.push(msg) } : undefined },
     sessionQuery: { readSession: async () => ({ events }) },
@@ -5402,6 +5408,8 @@ test("画布背景：跨项目只读引用自动整理、主对话按需读取�
   assert.equal(row.relay,false);
   assert.deepEqual(row.refs,["m5"]);
   assert.equal(calls[0].model,"main-v1");
+  assert.match(calls[0].messages[0].content[0].text,/"m5":\["agent-message","排查移动端"\]/);
+  assert.doesNotMatch(calls[0].messages[0].content[0].text,/旧自动通知|宿主上下文/);
   assert.equal(calls[0].sessionId,"session-context-main");
   assert.equal(notices.length,1);
   assert.match(notices[0].content[0].text,/只读/);
