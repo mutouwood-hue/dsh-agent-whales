@@ -719,7 +719,9 @@ test("宿主半边：注册团队协作策略，拿不到 systemPrompt 或注册
     assert.equal(policyText.includes("spawn_teammate"), false, "spawn_teammate 已被宿主移除，不能再让模型去调");
     assert.equal(policyText.includes("interrupt_agent"), false, "官方 preset 默认不提供 interrupt_agent");
     assert.ok(policyText.includes("agent_id"), "send_message 现在用 agent_id 指定收件人");
-    assert.ok(policyText.includes("默认先起团队"), "默认行为是起团队");
+    assert.doesNotMatch(policyText, /默认先起团队/);
+    assert.match(policyText, /小改动直接处理/);
+    assert.match(policyText, /requirementId.*standalone:true/);
 
     // ultra 段：默认关闭 → 空串（renderPrompt 会过滤空段，不占 token）。
     const ultra = byName.get("agent-whales/ultra");

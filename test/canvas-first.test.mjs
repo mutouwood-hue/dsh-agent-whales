@@ -493,13 +493,13 @@ test("主对话独自执行时，画布和历史流程图同步展示工具进�
       view.rerender();
       assert.equal(composer().data.el.props["data-running"], undefined);
       assert.equal(history().data.liveLabel, "");
-      const create = byTag(view.tree, "button").find((button) => texts(button).includes("新建任务"));
-      assert.ok(create);
-      create.props.onClick();
+      const more = byTag(view.tree, "select").find((menu) => texts(menu).includes("新建独立任务"));
+      assert.ok(more);
+      more.props.onChange({ target: { value: "0" } });
       view.rerender();
       const dialogs = [];
       collect(view.tree, dialogs, (node) => node.props.role === "dialog");
-      assert.ok(dialogs.some((dialog) => dialog.props["aria-label"].includes("新建任务")));
+      assert.ok(dialogs.some((dialog) => dialog.props["aria-label"].includes("新建独立任务")));
     } finally {
       mount(() => null, {});
       api.wbCache.reset();
@@ -507,7 +507,7 @@ test("主对话独自执行时，画布和历史流程图同步展示工具进�
   });
 });
 
-test("项目列表：主按钮是「从画布开始」，关联已有对话降为次按钮", async () => {
+test("项目列表：开始新项目和关联已有对话两个入口", async () => {
   const { shim, mount } = createMount();
   const loaded = loadPlugin({ react: shim });
   installDocumentStub();
@@ -516,7 +516,7 @@ test("项目列表：主按钮是「从画布开始」，关联已有对话降�
     await t.wbCache.read("/projects").catch(() => {});
     const view = mount(t.WbProjectList, { t: KEY });
     const start = buttonByText(view.tree, "start.entry");
-    assert.ok(start, "必须有「从画布开始」");
+    assert.ok(start, "必须有「开始新项目」");
     assert.equal(start.props["data-variant"], "primary");
     assert.equal(buttonByText(view.tree, "list.new").props["data-variant"], "ghost");
     start.props.onClick();
@@ -651,23 +651,21 @@ test("提案卡：组建方案在确认前就列出将新建的对话与 preset�
     assert.ok(text.indexOf("✓ 后端（dsh-agent-whales-worker） · 写接口") >= 0, text);
     assert.ok(text.indexOf("· 前端[proposal.conversation.defaultPreset]") >= 0, text);
     const cardText = texts(view.tree);
-    for (const label of ["[proposal.confirmed]", "[proposal.basis]", "[proposal.next]", "[tasks.col.blockedBy] T1"]) {
+    for (const label of ["[proposal.confirmed]", "[proposal.basis]", "[work.created]", "[tasks.col.blockedBy] T1"]) {
       assert.ok(cardText.includes(label), cardText);
     }
     const items = [];
     collect(view.tree, items, (node) => node.props.className === "daw-wb-todo");
-    assert.ok(texts(items[0]).includes("[event.state.opened]"));
-    assert.ok(!texts(items[1]).includes("[event.state.opened]"));
+    assert.ok(texts(items[0]).includes("[work.createdOne]"));
+    assert.ok(!texts(items[1]).includes("[work.createdOne]"));
     t.wbCache.reset();
   });
 });
 
-test("布局契约：画布上的提案卡浮在 stage 之上（真机曾被盖住、确认点不到）", async () => {
+test("画布提案按需打开，不常驻遮挡需求卡", async () => {
   const t = api();
   assert.match(t.WB_CSS, /\.daw-wb-canvaswrap>\.daw-wb-toolbar\{position:absolute;[^}]*z-index:21/, "工具条（删除 / 全清 / 引擎切换）必须浮在舞台之上");
   assert.match(t.WB_CSS, /\.daw-wb-canvaswrap>\.daw-wb-banner\{position:absolute;[^}]*z-index:22/, "提示条也不能被舞台盖住");
-  assert.match(t.WB_CSS, /\.daw-wb-floatpanel\{position:absolute;[^}]*z-index:20/, "浮层必须绝对定位且压在画布之上");
-  assert.match(t.WB_CSS, /\.daw-wb-floatpanel>\*\{pointer-events:auto/, "浮层容器不吃点击，卡片本身可点");
   const { shim, mount } = createMount();
   const loaded = loadPlugin({ react: shim });
   installDocumentStub();
@@ -677,7 +675,7 @@ test("布局契约：画布上的提案卡浮在 stage 之上（真机曾被盖�
     const view = mount(live.WbCanvasPage, { t: KEY, projectId: "p1" });
     const floats = [];
     collect(view.tree, floats, (n) => n.props.className === "daw-wb-floatpanel");
-    assert.equal(floats.length, 1, "提案卡必须装在浮层里");
+    assert.equal(floats.length, 0, "提案只从待办打开");
     live.wbCache.reset();
   });
 });

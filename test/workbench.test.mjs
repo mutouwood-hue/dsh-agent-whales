@@ -148,6 +148,11 @@ test("任务行：ready / 阻塞原因 / 落点 / report 全部派生", () => {
   assert.equal(wbTaskRowView(table.t2, table).worktree, "work/t2", "落点字段必须带出");
   assert.equal(wbTaskRowView(table.t3, table).blockedReason, "deleted", "前置缺失 = 前置已删除");
   assert.equal(wbTaskRowView(table.t5, table).blockedReason, "deleted", "前置被删 = 前置已删除");
+  const scoped = wbTaskRowView({ ...table.t2, requirementId: "r1", designVersion: 3, basisRefs: ["prd"],
+    report: { status: "done", artifacts: [{ ref: "example.png", checkIds: ["c1"] }] } }, table);
+  assert.deepEqual([scoped.projectId, scoped.requirementId, scoped.designVersion, scoped.basisRefs], ["p1", "r1", 3, ["prd"]]);
+  assert.deepEqual(scoped.report.artifacts[0].checkIds, ["c1"]);
+  assert.equal(wbTaskRowView({ ...table.t1, standalone: true }, table).standalone, true);
   const reopened = wbTaskRowView(table.t6, table);
   assert.equal(reopened.report.status, "handed_back");
   assert.equal(reopened.report.rev, 6);
@@ -313,7 +318,7 @@ function buttonByText(tree, text) {
   return found;
 }
 
-test("旅程：外壳进新建项目弹窗，填了名称后确认按钮必须可用", async () => {
+test("旅程：外壳进新建项目弹窗，主对话被并发占用后保留表单并提供打开原项目入口", async () => {
   // 回归守门：WhaleWorkbench 曾没把 useSessions 传给 WbProjectList（props 不会自动
   // 流向孙组件）→ 列表页 useWbSessions 取不到钩子 → sessionRows 恒为 [] →
   // 「新建项目」的主会话下拉为空、确认按钮永久禁用。用户侧症状：画布建不了项目，
@@ -322,14 +327,19 @@ test("旅程：外壳进新建项目弹窗，填了名称后确认按钮必须�
   // 垫片必须先建再加载：loadPlugin 不传 react 就用默认垫片，那个的 useState
   // setter 是 no-op，「点一下 → 状态变 → 树变」整条链都模拟不出来。
   const { mount, shim } = createMount();
+  let occupied = false;
   const { plugin } = loadPlugin({
     react: shim,
     // 必须给 fetch：忠实垫片会真的订阅 → 真的发请求。没有它，路由走错误分支，
     // 空态（「加入已有对话」只在空态出现）就被错误态取代——这条用例 2026-11-16
     // 就这么红过，当时还以为是产品回归。
-    fetch: (url) => {
+    fetch: (url, init) => {
       const target = String(url).replace("/agent-whales/api", "");
-      if (target === "/projects") return { code: 200, msg: "success", data: { projects: [] } };
+      if (target === "/projects" && init?.method === "POST") {
+        occupied = true;
+        return { code: 40701, msg: "main session already belongs to a project", data: { projectId: "p1" } };
+      }
+      if (target === "/projects") return { code: 200, msg: "success", data: { projects: occupied ? [{ projectId: "p1", mainSessionId: "sess-main", name: "既有项目" }] : [] } };
       if (target === "/sessions") return { code: 200, msg: "success", data: { sessions: [] } };
       if (target === "/activity") return { code: 200, msg: "success", data: { at: 0, active: {} } };
       return { code: 200, msg: "success", data: {} };
@@ -359,8 +369,8 @@ test("旅程：外壳进新建项目弹窗，填了名称后确认按钮必须�
   // 而通知是 promise 回调里发出来的——不让事件循环转一圈，树还停在 loading 态。
   await new Promise((resolve) => setImmediate(resolve));
 
-  const openCreate = buttonByText(view.tree, "＋ 新建项目");
-  assert.ok(openCreate, "列表页要有「＋ 新建项目」按钮");
+  const openCreate = buttonByText(view.tree, "关联已有对话");
+  assert.ok(openCreate, "列表页要有「关联已有对话」按钮");
   openCreate.onClick();
   view.rerender();
 
@@ -374,20 +384,21 @@ test("旅程：外壳进新建项目弹窗，填了名称后确认按钮必须�
   assert.notEqual(confirm.disabled, true,
     "名称填了就还得能确认；仍 disabled 说明主会话下拉是空的——useSessions 没传到列表页");
 
-  // join 弹窗是被同一个括号 bug 吃掉的另一个：两个 modal 三元都掉进了
-  // h(WbState) 的实参里，空态时一起被丢。只测 create 会漏掉它。
-  const cancel = buttonByText(view.tree, "取消");
-  assert.ok(cancel, "create 弹窗要有取消按钮");
-  cancel.onClick();
+  await confirm.onClick();
+  await view.settle(6);
+  assert.ok(occupied);
+  assert.equal(findByClass(view.tree, "daw-wb-modal").length, 1);
+  assert.equal(findByClass(view.tree, "daw-wb-input")[0].props.value, "鲸鱼协作");
+  assert.ok(buttonByText(view.tree, "打开原项目"));
+  assert.equal(buttonByText(view.tree, "确认").disabled, true);
+  buttonByText(view.tree, "取消").onClick();
   view.rerender();
-  assert.equal(findByClass(view.tree, "daw-wb-modal").length, 0, "取消要能关掉弹窗");
-
-  const openJoin = buttonByText(view.tree, "加入已有对话");
-  assert.ok(openJoin, "空态要有「加入已有对话」入口");
-  openJoin.onClick();
+  assert.equal(findByClass(view.tree, "daw-wb-modal").length, 0);
+  buttonByText(view.tree, "关联已有对话").onClick();
   view.rerender();
-  assert.equal(findByClass(view.tree, "daw-wb-modal").length, 1, "join 弹窗也要能打开");
-  assert.ok(findByClass(view.tree, "daw-wb-select").length >= 1, "join 弹窗要有会话下拉");
+  assert.ok(buttonByText(view.tree, "用已有对话新建项目"));
+  assert.ok(findByClass(view.tree, "daw-wb-select").length > 0, "有项目后能选关联目标");
+  await api.wbCache.reset();
 });
 
 test("工作台主题：设置切到 dark 时根节点换主题标记", () => {
@@ -1561,7 +1572,7 @@ test("useWb：subscribe 按 url 稳定，store 通知后自动重画", async () 
 
 // ── 25. 从画布工具栏打开新建任务弹窗 ───────────────────────────────────
 
-test("画布工具栏：点「新建任务」弹画布内模态，取消关得掉", async () => {
+test("画布更多操作：点「新建独立任务」弹画布内模态，取消关得掉", async () => {
   // 2026-11-16 真机实测：点「+ 新建任务」→ ReferenceError: views is not defined
   // → 「slot entry crashed in 'main'」→ 整个工作台白屏（页签全没、节点全没）。
   // 离线没抓到是因为空 tasks 时那个分支根本不渲染，变量错误要到点下去才暴露。
@@ -1600,11 +1611,13 @@ test("画布工具栏：点「新建任务」弹画布内模态，取消关得�
     view.rerender();
 
     const buttons = [];
+    let more;
     const collect = (node) => {
       if (node === null || node === undefined || typeof node === "boolean") return;
       if (Array.isArray(node)) { node.forEach(collect); return; }
       if (typeof node !== "object") return;
       if (node.type === "button") buttons.push(node);
+      if (node.props?.["aria-label"] === "更多画布操作") more = node;
       collect(node.props ? node.props.children : undefined);
     };
     const textsOf = (node) => {
@@ -1621,10 +1634,10 @@ test("画布工具栏：点「新建任务」弹画布内模态，取消关得�
     };
     collect(view.tree);
     assert.ok(!view.flow().nodes.some((node) => node.id === "__guide"));
-    const newTask = buttons.filter((b) => textsOf(b).indexOf("新建任务") >= 0)[0];
-    assert.ok(newTask, "工具栏要有「新建任务」按钮");
-    // 关键：点了不能抛（抛了就是整个 main 槽位崩掉）
-    assert.doesNotThrow(() => { newTask.props.onClick({ stopPropagation() {} }); view.rerender(); }, "点新建任务不能抛");
+    assert.ok(buttons.some((b) => textsOf(b).includes("新需求")));
+    assert.ok(!buttons.some((b) => /新建.*任务/.test(textsOf(b))));
+    assert.match(textsOf(more), /新建独立任务/);
+    assert.doesNotThrow(() => { more.props.onChange({ target: { value: "0" } }); view.rerender(); });
     const modals = [];
     const collectModals = (node) => {
       if (node === null || node === undefined || typeof node === "boolean") return;
@@ -1773,4 +1786,36 @@ test("项目 404：顶栏面包屑可点回列表，错误态也有「回项目�
     else globalThis.fetch = originalFetch;
     api.wbCache.reset();
   }
+});
+
+test("任务表、画布和办公室按回执区分指派、发送与执行，保留依赖和人工核对", () => {
+  const { wbWorkState, wbTaskRowView } = testApi();
+  const task = { status: "in_progress", ownerSessionId: "a" };
+  const sent = { status: "sent", at: 40 };
+  const state = fields => wbWorkState(wbTaskRowView({ ...task, ...fields }, {}));
+  assert.equal(state({ ownerSessionId: null }), "unassigned");
+  assert.equal(state({}), "ready");
+  assert.equal(state({ dispatch: sent, status: "pending" }), "sent");
+  assert.equal(state({ dispatch: sent }), "sent");
+  assert.equal(state({ dispatch: { status: "failed" } }), "failed");
+  assert.equal(state({ dispatch: { status: "unknown" } }), "unknown");
+  assert.equal(state({ dispatch: { status: "sending", at: 1 } }), "unknown");
+  assert.equal(state({ dispatch: sent, report: { status: "draft", at: 20, bySessionId: "a" } }), "sent");
+  assert.equal(state({ dispatch: sent, report: { status: "draft", at: 50, bySessionId: "a" } }), "in_progress");
+  assert.equal(state({ blockedBy: ["gone"] }), "blocked");
+  assert.equal(state({ report: { status: "done" } }), "done");
+  assert.equal(state({ report: { status: "done" }, verified: { by: "a" } }), "approved");
+  assert.equal(wbTaskRowView({ blockedBy: ["a"], status: "pending" }, { a: { status: "in_progress", report: { status: "done" } } }).ready, true);
+});
+
+test("需求详情优先定位待办，普通返回恢复用户选项，首开选择有内容的页签", () => {
+  const { wbFirstTab } = testApi();
+  const view = { stage: "develop", counts: { tasks: 3 }, prd: { markdown: "登录" } };
+  assert.equal(wbFirstTab(view), "tasks");
+  assert.equal(wbFirstTab(view, null, "prd"), "prd");
+  assert.equal(wbFirstTab(view, "e2e-mismatch", "prd"), "testing");
+  assert.equal(wbFirstTab({ stage: "design", counts: { prototypes: 1 } }), "design");
+  assert.equal(wbFirstTab({ stage: "design", designConfirmable: true }), "handoff");
+  assert.equal(wbFirstTab({ stage: "accept" }), "testing");
+  assert.equal(wbFirstTab({ stage: "clarify" }), "prd");
 });

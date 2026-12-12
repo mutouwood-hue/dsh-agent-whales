@@ -357,7 +357,27 @@ test("素材加载失败时隐藏图片，工位文字仍可打开对话", async
   } finally { host.restore(); }
 });
 
-test("25 位 agent 自动扩建五个连续区域，全部工位均可打开且无需翻页", async () => {
+test("办公室扩建只补新工位，已有坐标不变，行间能留出工位名牌的空间", () => {
+  const {t} = load();
+  let previous = t.wbOfficeLayout(0);
+  for (const count of [1,3,4,6,7,10,11,16,25,50,100,250]) {
+    const layout = t.wbOfficeLayout(count);
+    assert.equal(layout.spots.length, count);
+    assert.deepEqual(layout.spots.slice(0, previous.spots.length), previous.spots);
+    assert.ok(layout.width >= previous.width && layout.height >= previous.height);
+    assert.equal(new Set(layout.spots.map(row => [row.homeX,row.homeY].join())).size, count);
+    for (const [index, spot] of layout.spots.entries()) {
+      assert.ok(spot.homeX >= 91 && spot.restX + 50 <= layout.width);
+      assert.ok(spot.homeY + 104 <= layout.height);
+      assert.ok(layout.spots.slice(0,index).every(p => Math.abs(p.homeX-spot.homeX) >= 182 || Math.abs(p.homeY-spot.homeY) >= 250));
+    }
+    previous = layout;
+  }
+  assert.ok(t.wbOfficeLayout(7).width > t.wbOfficeLayout(6).width);
+  assert.ok(t.wbOfficeLayout(11).height > t.wbOfficeLayout(10).height);
+});
+
+test("25 位 agent 共用一个连续办公室、一个背景和一个缩放视口", async () => {
   const members = Array.from({ length: 25 }, (_, index) => ({ sessionId: "s-" + index }));
   const host = fakeHost({ project: { projectId: "p1", mainSessionId: "s-0", members }, sessions: [] });
   try {
@@ -367,7 +387,13 @@ test("25 位 agent 自动扩建五个连续区域，全部工位均可打开且�
     const desks = find(view.tree, n => typeof n.props["data-session"] === "string");
     assert.equal(desks.length, 25);
     const rooms = find(view.tree, n => n.props.className === "daw-office-room");
-    assert.deepEqual(rooms.map(room => find(room, n => typeof n.props["data-session"] === "string").length), [6,6,6,6,1]);
+    assert.equal(rooms.length, 1);
+    assert.equal(find(rooms[0], n => n.props.className === "daw-office-backdrop").length, 1);
+    assert.equal(find(rooms[0], n => n.props.className === "daw-office-extension").length, 1);
+    assert.equal(find(rooms[0], n => typeof n.props["data-session"] === "string").length, 25);
+    assert.equal(find(view.tree, n => n.props.className === "daw-office-viewport").length, 1);
+    assert.equal(find(view.tree, n => n.props.className === "daw-office-area").length, 0);
+    assert.doesNotMatch(texts(view.tree), /office\.world\.(rooms|area)/);
     assert.equal(find(view.tree, n => n.props["aria-label"] === KEY("office.room.next")).length, 0);
     desks[24].props.onClick(); assert.deepEqual(opened, ["s-24"]);
     assert.equal(find(view.tree, n => n.type === "select")[0].props.children[1].length, 25);
@@ -416,7 +442,7 @@ test("回归：/activity 是宿主的裸 JSON（没有信封），wbCache 必须
 });
 
 
-test("六个已登记工位之外的新运行子 agent 出现在首房间，并按父子地址打开", async () => {
+test("六个已登记工位之外的新运行子 agent 优先出现在主对话旁，并按父子地址打开", async () => {
   const members = Array.from({ length: 6 }, (_, index) => ({ sessionId: "s-" + index }));
   const sessions = members.map(({ sessionId }) => ({ sessionId, live: true }));
   const host = fakeHost({

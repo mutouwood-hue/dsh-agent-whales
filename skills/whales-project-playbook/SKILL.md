@@ -19,7 +19,12 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 两层**共用 2000 token 总预算**（CJK 1 字 = 1 token，其他 4 字符 = 1 token），超了按序丢弃并返回
 `truncated` / `omitted`——所以简报记**决定与理由**，不记流水账。
 
-## 1. 派活：提案，不是 Markdown 清单
+## 1. 先确定需求，再按需拆分任务
+
+- 问答、临时查询、改错字等直接处理，不要求先建需求或提案。
+- 新功能先用 `whales_requirement` 的 `list` 和 `get` 查找已有需求。同一功能的讨论、细节修改、PRD、技术方案和设计沿用原 `reqId`。确实是新功能再用 `title` 和 `goal` 创建。
+- 只讨论方案时不派活。用户要求实现且可以独立完成时直接做。没有稿件的简单需求无需先写 PRD、画设计或创建任务。已有确认稿时按该版本开发。
+- 需要分工时由项目主对话在提案中传 `projectId` 和 `requirementId`。归属不清先问用户，不能默认选其中一个。只有用户明确要求独立派活时才用 `standalone: true`，省略 `requirementId`。
 
 `whales_propose_tasks` 提交**结构化提案**（object，lossless JSON）：
 
@@ -27,7 +32,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
   `suggestedOwner?`（只是建议——确认时不写归属）、`expectedOutput?`、`writeScopes?`（写入范围声明）。
 - `leadSessionId` 可省略：身份以执行上下文为准，冒充会被拒。
 - 宿主校验：key 重复、`blockedByKeys` 不存在、成环——整份拒收，不是部分接受。
-- **新版本覆盖旧版本**：旧提案的确认入口随之失效；改需求就交新版，别追加。
+- **新版本覆盖旧版本**：旧提案的确认入口随之失效；同一批待确认任务有变动时交新版，别追加。
 
 提案是**请求**，不是事实：任务要等人在画布上确认才落项目表。确认后按拓扑序逐项创建，
 `key → 真实 taskId`。

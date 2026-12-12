@@ -5059,6 +5059,43 @@ describe("需求主线 P1：requirementId 贯穿", () => {
     assert.equal(cross.body.code, 40401, "别的项目的需求不能认领：" + JSON.stringify(cross.body));
   });
 
+  test("手动独立任务与明确独立的提案均不建需求、不计入未归类；不接受冲突归属", async () => {
+    const { h, projectId } = await setup();
+    const task = await h.call("POST", `${base}/tasks`, { projectId, subject: "查日志", standalone: true });
+    assert.equal(task.body.data.task.standalone, true);
+    const input = { standalone: true, items: [{ key: "check", title: "检查环境" }] };
+    const submitted = await h.tools.whales_propose_tasks.execute(input, asA);
+    assert.equal(submitted.standalone, true);
+    assert.equal(submitted.requirementId, undefined);
+    assert.deepEqual(await reqs(h, projectId), []);
+    const first = await newReq(h, projectId, { title: "登录" });
+    const p = await h.tools.whales_propose_tasks.execute({ ...input, projectId }, asA);
+    const conflict = { projectId, standalone: true, requirementId: first.reqId };
+    await assert.rejects(h.tools.whales_propose_tasks.execute({ ...input, ...conflict }, asA), /独立任务/);
+    assert.notEqual((await h.call("POST", `${base}/tasks`, { ...conflict, subject: "冲突" })).body.code, 200);
+    const result = await h.call("POST", `${base}/proposals/${p.proposalId}/confirm`, { leadSessionId: "session-a", version: p.version, requestId: "independent" });
+    assert.equal(result.body.data.created.length, 1);
+    const tasks = (await h.call("GET", `${base}/tasks?projectId=${projectId}`)).body.data.tasks;
+    assert.equal(tasks.length, 2);
+    assert.ok(tasks.every((item) => item.standalone && !item.requirementId));
+    assert.deepEqual((await reqs(h, projectId)).map((r) => r.counts.tasks), [0]);
+  });
+
+  test("项目主对话缺省使用当前项目；多需求不猜测，也不覆盖已提交的提案", async () => {
+    const { h, projectId } = await setup();
+    const first = await newReq(h, projectId, { title: "登录" });
+    const input = { items: [{ key: "web", title: "登录表单" }] };
+    const p = await h.tools.whales_propose_tasks.execute(input, asA);
+    assert.equal(p.requirementId, first.reqId);
+    await newReq(h, projectId, { title: "导出" });
+    await assert.rejects(h.tools.whales_propose_tasks.execute(input, asA), /确认所属需求/);
+    const view = (await h.call("GET", `${base}/proposals?leadSessionId=session-a`)).body.data.proposal;
+    assert.equal(view.version, p.version);
+    assert.equal(view.requirementId, first.reqId);
+    const updated = await h.tools.whales_propose_tasks.execute({ ...input, requirementId: first.reqId }, asA);
+    assert.equal(updated.version, p.version + 1);
+  });
+
   test("首次画图：项目里还没有需求就建第一个（项目名 + 目标），流程图 / 原型都归在它名下", async () => {
     const { h, projectId } = await setup();
     assert.deepEqual(await reqs(h, projectId), []);

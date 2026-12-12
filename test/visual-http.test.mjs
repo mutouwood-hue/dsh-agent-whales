@@ -182,9 +182,21 @@ test("明确的视觉用例没有截图时不能通过，纯功能不额外调�
 	assert.equal((await h.detail()).results[0].visual.status, "error");
 	assert.equal(h.requests.length, 0);
 	const other = await setup(t, [], { title: "提交保存成功" });
-	assert.equal((await other.report({ shots: [] })).status, "passed");
+	await assert.rejects(other.report({ shots: [], note: "  " }), /实际依据/);
+	assert.equal((await other.report({ shots: [], note: "保存接口返回 201" })).status, "passed");
 	assert.equal((await other.detail()).results[0].visual, undefined);
 	assert.equal(other.requests.length, 0);
+});
+
+test("执行器可主动复核视觉，重报时旧截图不能充当本次证据", async t => {
+	const h = await setup(t, [passed], { title: "登录按钮文案改为继续" });
+	assert.equal(h.run.cases[0].visual, undefined);
+	assert.equal((await h.report({ visual: true, finish: false })).visual.status, "passed");
+	assert.equal(h.requests.length, 1);
+	const result = await h.report({ visual: false, shots: [], note: "文字未变化" });
+	assert.equal(result.status, "error");
+	assert.equal(result.visual.status, "error");
+	assert.equal(h.requests.length, 1);
 });
 
 test("whales_visual 从会话工作区读图，拒绝越界文件、符号链接和伪图片", async t => {

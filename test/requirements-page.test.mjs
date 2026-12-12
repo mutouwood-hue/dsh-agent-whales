@@ -215,7 +215,7 @@ test("需求详情：点按钮真的发请求——标可接受 / 回流 / 确�
     assert.equal(button(s.view.tree, "req.run.start").props.disabled, false);
     button(s.view.tree, "req.run.start").props.onClick();
     await tick();
-    assert.deepEqual(s.calls.find((c) => c.method === "POST"), { target: "/projects/p1/requirements/r1/e2e", method: "POST", body: { expectedVersion: 1 } });
+    assert.deepEqual(s.calls.find((c) => c.method === "POST"), { target: "/projects/p1/requirements/r1/e2e", method: "POST", body: { expectedVersion: 1, requireReady: true } });
   } finally { s.restore(); }
 
   const open = failedRun({ status: "running", results: [{ caseId: "c1", title: "A", status: "pending", shots: [], note: "" }], summary: { total: 1, passed: 0, failed: 0, errored: 0, pending: 1, accepted: 0, reflowed: 0 } });

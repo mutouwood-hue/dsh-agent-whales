@@ -167,11 +167,11 @@ test("阶段：开发——不需要设计的需求（没有原型帧）直接�
   assert.equal(d.stage, "develop");
 });
 
-test("阶段：开发——已确认设计但还没建任务，提示去确认提案", () => {
+test("阶段：开发——已确认设计但还没建任务，提示可以直接开始开发", () => {
   const record = req({ designVersion: 1, designConfirmedAt: T1 });
   const d = deriveStage({ requirement: record, prototypes: [proto("p", T0)], tasks: [], runs: [] });
   assert.equal(d.stage, "develop");
-  assert.match(d.next, /提案/);
+  assert.match(d.next, /可以开始开发/);
 });
 
 test("阶段：验收——任务全部完工、还没有对当前版本的 E2E", () => {

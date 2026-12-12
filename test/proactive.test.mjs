@@ -114,6 +114,29 @@ test("local intent triage skips acknowledgement and adapts to explicit feedback"
 	assert.deepEqual(deliveredDraftKinds(toolEvents, 0, 4), ["prd"]);
 });
 
+test("咨询、评审和文案微调不触发起草，混合请求只保留明确要求的产物", () => {
+	const intents = text => {
+		const rows = [{ role: "user", text }, { role: "assistant", text: "可以考虑缓存、失败重试和回滚，也可以增加确认弹窗。" }];
+		return analyzeDraftIntents(rows, rows, {});
+	};
+	for (const text of [
+		"你再看一下我们内置的PRD技术文档，还有设计图的提示词，关键是看一下他们的品位如何，尽量避免过度的保护性开发或者提案",
+		"把登录页面的按钮文案改成继续。",
+		"只改接口的超时提示文案，不要加失败重试。",
+		"不要写技术文档，只解释一下接口为什么慢。",
+		"只评审现有 PRD，别更新，也别生成设计图。",
+		"请帮我看看这个设计图做得怎么样", "请评审画板设计图", "这个接口为什么这么慢？",
+		"这个 PRD 里有没有写失败重试？", "我想知道页面按钮要怎么改",
+		"这里的接口需要讨论一下。", "只讨论如何优化列表页面交互，不用出稿。", "这个技术方案怎么样"
+	]) assert.deepEqual(intents(text), [], text);
+	assert.deepEqual(intents("只评审 PRD，顺便画个原型"), ["design"]);
+	assert.deepEqual(intents("评审 PRD 并更新技术文档"), ["technical"]);
+	assert.deepEqual(intents("请更新技术文档，别改 PRD。"), ["technical"]);
+	assert.deepEqual(intents("请更新技术文档中的并发限制，暂不更新 PRD"), ["technical"]);
+	assert.deepEqual(intents("技术文档不需要，给我一份PRD"), ["prd"]);
+	assert.deepEqual(intents("请为登录页的文案修改画一张设计图。"), ["design"]);
+});
+
 test("a concrete first release and a short request for a product sketch activate the relevant drafts", () => {
 	const request = { role: "user", text: "这个是我们的发起页面。插件有 AI 主动提醒和交互，你看下是否可以在我们系统里实现，以及交互如何做得更好一点。" };
 	const vague = { role: "assistant", text: "技术上可以实现，还需要继续了解现状才能确定做法。" };
@@ -158,6 +181,8 @@ test("a first-turn interaction redesign opens its canvas and drafts before the m
 		assert.equal(app.calls.length, 1);
 		const prompt = app.calls[0].messages[0].content[0].text;
 		assert.match(prompt, /当前回复仍在进行/);
+		assert.match(prompt, /让用户最关心的内容成为视觉主角/);
+		assert.doesNotMatch(prompt, /3500 字|transcribe|render.audit/);
 		assert.match(prompt, /纵向业务路径/);
 		assert.doesNotMatch(prompt, /^## history$/m);
 		assert.deepEqual(app.events.filter((event) => event.type === "turn/end"), []);
@@ -373,6 +398,10 @@ test("completed turns write cited Markdown and compiled artboards, deduplicate a
 		const writePrompt = app.calls[1].messages[0].content[0].text;
 		assert.match(writePrompt, /给定条件 \/ 当用户操作 \/ 则系统表现/);
 		assert.match(writePrompt, /沿着一个关键执行路径/);
+		assert.match(writePrompt, /未经确认不进入开发和验收/);
+		assert.match(writePrompt, /改提示文案无需引入重试或开关/);
+		assert.match(writePrompt, /优先就地反馈/);
+		assert.doesNotMatch(writePrompt, /3500 字/);
 		assert.doesNotMatch(writePrompt, /以第一次读文档|以第一次接手的工程师|expectedRevision/);
 		assert.deepEqual(prd.refs, ["m5"]);
 		assert.equal(prd.markdown, prdText, "保存完整正文，包括超过旧草稿长度和普通便签容量的 Mermaid 图");
@@ -630,6 +659,17 @@ test("a fresh user message confirms the applicable requirement and supplies the 
 		events.push(close(23), user(24, "确认「已确认的旧设计」，开始实现"));
 		assert.match(await context(), /已确认的旧画板/);
 		assert.equal((await request(legacyPath)).requirement.designVersion, 1);
+
+		const simple = (await request(requirements, { title: "重命名", goal: "修改菜单文案" })).requirement;
+		events.push(close(25), user(26, "开始实现「重命名」"));
+		const direct = await context();
+		assert.match(direct, /本轮直接开发.*\n.*修改菜单文案/s);
+		assert.doesNotMatch(direct, /已确认的旧画板/);
+		assert.equal((await request(requirements + "/" + simple.reqId)).requirement.designVersion, 0);
+		events.push(close(27), user(28, "再看一下菜单"));
+		assert.doesNotMatch(await context(), /已确认的旧画板/);
+		const proposal = await tools.get("whales_propose_tasks").execute({ items: [{ key: "menu", title: "检查菜单" }] }, { agent });
+		assert.equal(proposal.requirementId, simple.reqId);
 	} finally { await app.dispose(); }
 });
 

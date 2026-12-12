@@ -269,7 +269,7 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     const run1 = first.e2eRun.runId;
     assert.equal((await reqView(c, w)).stage, "accept");
     // 2) 执行器上报：c1 通过，c2 失败（初判 code）并结束
-    await tool.execute({ runId: run1, caseId: "c1", status: "passed" }, asExec);
+    await tool.execute({ runId: run1, caseId: "c1", status: "passed", note: "预览表头与上传文件一致" }, asExec);
     await tool.execute({ runId: run1, caseId: "c3", status: "passed", shots: [shot] }, asExec);
     const reported = await tool.execute({ runId: run1, caseId: "c2", status: "failed", note: "找不到映射建议", diagnosis: { kind: "code", reason: "实现缺失" }, shots: [shot], finish: true }, asExec);
     assert.equal(reported.runStatus, "failed");
@@ -296,9 +296,9 @@ test("闭环：自动建运行 → 执行器上报失败 → 人回流 → 返�
     assert.equal(view.stage, "accept");
     // 5) 这一轮全部通过 → 需求通过、待办消失；之后再报完工不会重复跑
     const run2 = again.e2eRun.runId;
-    await tool.execute({ runId: run2, caseId: "c1", status: "passed" }, asExec);
+    await tool.execute({ runId: run2, caseId: "c1", status: "passed", note: "预览表头与上传文件一致" }, asExec);
     await tool.execute({ runId: run2, caseId: "c3", status: "passed", shots: [shot] }, asExec);
-    await tool.execute({ runId: run2, caseId: "c2", status: "passed", finish: true }, asExec);
+    await tool.execute({ runId: run2, caseId: "c2", status: "passed", note: "未匹配字段出现建议下拉", finish: true }, asExec);
     view = await reqView(c, w);
     assert.equal(view.stage, "passed");
     assert.deepEqual((await c.app.call("GET", `/inbox?projectId=${c.projectId}`)).body.data.groups.find((g) => g.key === "requirements").items, []);
@@ -516,8 +516,9 @@ test("独立视觉复核 → 同一任务自动返工 → 自动重验，连续�
     ] };
     const submit = async (runId, review) => {
       const report = args => c.app.tools.whales_e2e_report.execute({runId,status:"passed",...args},{ agent:{id:"session-exec"} });
-      await report({caseId:"c1"});
-      await report({caseId:"c2"});
+      await report({caseId:"c1", note:"正确识别三列表头", observations:[
+        {caseId:"c2",status:"passed",note:"未匹配列已显示建议"}
+      ]});
       c.app.reviews.push(review);
       await report({caseId:"c3",shots:[shot],frames:[{viewport:"390x844",state:"初始"}],finish:true});
       return (await c.app.call("GET", c.b + "/e2e/" + runId)).body.data.run;
@@ -541,6 +542,34 @@ test("独立视觉复核 → 同一任务自动返工 → 自动重验，连续�
     assert.equal(broken.results[2].visual.trend, "regressed");
     assert.equal(broken.results[2].visual.frames[0].trend, "regressed");
   } finally { await c.app.close(); rmSync(c.dir, {recursive:true,force:true}); }
+});
+
+test("自动返工只复验影响范围，独立任务沿用同版证据，手动再次发起仍可全验", async () => {
+  const c = await base();
+  try {
+    const config = { driver:"tabbit-cli", executorSessionId:"session-exec", implementationAutoReflow:true };
+    await c.app.call("PUT", c.b + "/e2e-config", config, c.token);
+    const w = await withRequirement(c, 2, ["session-a","session-b"]);
+    const evidence = i => [{kind:"file",ref:"work-"+i,checkIds:["acceptance:"+i]}];
+    const shot = join(c.dir,"result.png");
+    writeFileSync(shot, PNG);
+    await done(c,w.ids[0],evidence(1));
+    const first = (await done(c,w.ids[1],evidence(2))).e2eRun;
+    const report = args => c.app.tools.whales_e2e_report.execute(args,{agent:{id:"session-exec"}});
+    await report({runId:first.runId, caseId:"c3", status:"passed", shots:[shot], finish:true, observations:[
+      {caseId:"c1",status:"failed",note:"只识别首列",diagnosis:{kind:"code",reason:"丢失第二列表头"}},
+      {caseId:"c2",status:"passed",note:"未匹配字段显示建议"}
+    ]});
+    const next = (await done(c,w.ids[0],evidence(1))).e2eRun;
+    const read = await c.app.call("GET", c.b+"/e2e/"+next.runId);
+    assert.deepEqual(read.body.data.run.cases.map(row => row.checkIds), [["acceptance:1"],["proto:main"]]);
+    assert.match(c.app.followups.at(-1).text,/返工复验/);
+    await report({runId:next.runId,caseId:"c2",status:"passed",shots:[shot],finish:true,
+      observations:[{caseId:"c1",status:"passed",note:"识别两列表头"}]});
+    assert.equal((await reqView(c,w)).stage,"passed");
+    const manual = await c.app.call("POST",w.runs,{driver:"manual"},c.token);
+    assert.equal(manual.body.data.run.cases.length,3);
+  } finally {await c.app.close(); rmSync(c.dir,{recursive:true,force:true});}
 });
 
 test("混合验收按条目分发给两位负责人，环境异常保留，最后一人完工才复验", async () => {

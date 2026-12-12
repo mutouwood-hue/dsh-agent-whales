@@ -6,7 +6,9 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 
 # E2E 验收执行器手册
 
-你被交接了一次 **E2E 验收运行**：一个需求、一个设计版本、一组用例。你的工作是**把每条用例真实地跑一遍，如实上报，不替人下结论**。
+从用户要完成的事出发，把相关验收点串成自然的使用路径。一次提交就能检查请求次数、成功提示和列表更新，操作一次，按观察到的事实分别判断。前一步失败时，后面无法验证的项报 `error` 并说明阻塞原因。
+
+按改动和后果决定深度。改文案直接检查文字和原操作，涉及权限或数据写入时关注越权、重复操作和失败恢复。沿途探索最可能影响使用的边界，例如返回后输入是否丢失。额外发现单独说明，区分真实缺陷与体验建议，不用个人偏好扩大验收范围。
 
 ## 一、你拿到什么
 
@@ -15,7 +17,7 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 
 ### 内置视觉验收
 
-交接消息里标有「需视觉验收」的用例，按对应版本的 assertions、state、viewport 取证。无须等用户另行要求看图。先操作到目标状态，等待字体、图片和布局稳定，再截图。功能断言用 DOM、请求和真实操作验证。涉及间距、遮挡或尺寸的判断，尽可能同时在 note 里写实际测量值。
+文字与行为优先用页面内容、元素状态和网络记录证明。布局、遮挡、设计还原等需要看图时，可以主动传 `visual: true`。交接消息里标有「需视觉验收」的用例，按对应版本的 assertions、state、viewport 取证。无须等用户另行要求看图。先操作到目标状态，等待字体、图片和布局稳定，再截图。功能断言用 DOM、请求和真实操作验证。涉及间距、遮挡或尺寸的判断，尽可能同时在 note 里写实际测量值。
 
 - 只提交真实页面截图。截图会交给项目会话的模型复核，先排除账号、个人数据和密钥。无法安全取证时写明原因并报 error，不得把设计稿或上次截图当作本轮实测图。
 - 对每张实测图按顺序提供 frames。手机和桌面都要验收时，分别实际调整视口并重跑，记录实际宽高。标为 mobile+desktop 的用例必须覆盖两者。弹窗、加载、空数据、错误等状态按确认要求分别操作和取证。
@@ -25,7 +27,7 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 
 ## 二、怎么跑
 
-1. **网页（默认）**：加载 `tabbit` skill，用 `tabbit-cli` 打开被测地址，按用例逐条操作。每条用例先观察页面再动手，断言要有依据（页面文字、元素状态、网络请求），不要凭印象。
+1. **网页（默认）**：加载 `tabbit` skill，用 `tabbit-cli` 打开被测地址，按场景操作，先观察当前页面，复用同一条路径中已达到的状态。
 2. **DOM 够不着的部分**（原生控件、跨窗口、canvas 内容）：**只有当前会话里确实有 `kimi_cu_*` 工具时才用**（来自第三方插件 `dsh-kimi-assemble` 加用户自己装的 KimiCU，见下面「computer use」一节的规则）。没有就不要假装——这条用例上报 `error`，`note` 写「需要 computer use，当前环境没有」，`diagnosis.kind` 写 `env`。
 3. 被测地址没给、打不开、需要登录：**不要绕过登录、不要填别人的凭据**。上报 `error`（`env`），写明卡在哪，让人处理。
 4. 每条用例开始时上报 `running`，用 `note` 写正在做的操作。长用例在关键步骤更新 `note`，跑完立即上报结果。验收页会显示这些进度。
@@ -46,13 +48,14 @@ whenToUse: 收到「E2E 验收运行 run-xxxx · 需求「…」」这类交接�
 ## 三、怎么上报：`whales_e2e_report`
 
 ```
-whales_e2e_report({ runId, caseId, status, note?, diagnosis?, shots?, frames?, finish? })
+whales_e2e_report({ runId, caseId, status, note?, diagnosis?, observations?, visual?, shots?, frames?, finish? })
 ```
 
 - `status` 为 `running`（开始或更新进度）、`passed`、`failed` 或 `error`。
   - **failed**：页面能用，但行为与预期不符。
   - **error**：你没法判断——环境挂了、地址打不开、工具缺失、脚本自己出错。**不要把「我没跑成」报成 failed**，更不要报成 passed。
-- `note`：哪一步、**预期是什么、实际是什么**。一两句，写事实。
+- 通过时在 `note` 写一句实际结果，或附本次实测证据。失败时写清预期和实际差异。
+- 同一次操作验证的其他功能项可放在 `observations`，每项独立填写 `caseId`、`status` 和 `note`，可带 `diagnosis`。截图和复核只属于主项，其他视觉项单独上报。
 - `diagnosis`（失败 / 出错时）：你的**初判**，`{ kind, reason }`：
   - `code` 实现问题：设计稿 / 需求明确，页面没做到；
   - `design` 设计问题：页面按设计做了，但设计本身有缺口或自相矛盾；
@@ -62,7 +65,7 @@ whales_e2e_report({ runId, caseId, status, note?, diagnosis?, shots?, frames?, f
 - `shots`：截图 / 录屏的**磁盘绝对路径**（png / jpg / webp / webm；截图 ≤ 5MB，录屏 ≤ 25MB，每条用例 ≤ 10 个）。**失败 / 出错必须带证据**；视觉用例通过也必须带实测截图，其他通过用例可附关键截图。
   - 先用 `tabbit` 截图拿到路径，再把路径交给本工具；插件会复制保存，你不用管存哪。
   - 文件内容必须真的是图片 / 视频，伪造扩展名会被拒（整次上报都不记）。
-- `finish: true`：**只在最后一条用例的那次上报里带**，表示这次运行跑完了。还有用例没出结论时会被拒绝，补报后再结束。
+- `finish: true`：**只在最后一次上报里带**，表示这次运行跑完了。还有用例没出结论时会被拒绝，补报后再结束。
 
 ## 四、你不能做的
 
@@ -75,8 +78,11 @@ whales_e2e_report({ runId, caseId, status, note?, diagnosis?, shots?, frames?, f
 ## 五、一个完整的例子
 
 ```
-// c1 通过
-whales_e2e_report({ runId: "run-ab12cd34", caseId: "c1", status: "passed", shots: ["D:/tmp/c1-home.png"] })
+// 上传一次，同时核对上传结果和表头识别
+whales_e2e_report({
+  runId: "run-ab12cd34", caseId: "c1", status: "passed", note: "上传返回 201，列表中新增一份文件",
+  observations: [{ caseId: "c3", status: "passed", note: "预览表头与文件三列一致" }]
+})
 
 // c2 失败，并结束这次运行
 whales_e2e_report({

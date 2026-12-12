@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createDesignService } from "../lib/design/service.js";
 import { auditReport, capturedImage, reviewCapture } from "../lib/design/audit.js";
-import { verificationItems } from "../lib/verification.js";
+import { triageRun } from "../lib/e2e-triage.js";
+import { attachVisualCases } from "../lib/visual-review.js";
+import { verificationItems, verificationCoverage, reworkChecks } from "../lib/verification.js";
 
 const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
@@ -22,7 +24,8 @@ test("冻结条目从确认图、验收文字和批注提取依据，保留原�
 	};
 	const items = verificationItems(bundle);
 	const check = id => items.find(row => row.id === id)?.visual;
-	assert.equal(items.length, 13);
+	assert.equal(items.length, 11);
+	assert.ok(!items.some(row => ["acceptance:6", "comment:2"].includes(row.id)));
 	assert.equal(check("acceptance:1"), undefined);
 	assert.equal(check("acceptance:2").boardId, "board:mobile");
 	assert.equal(check("acceptance:3").boardId, undefined);
@@ -36,6 +39,70 @@ test("冻结条目从确认图、验收文字和批注提取依据，保留原�
 	assert.equal(check("comment:1").boardId, "board:mobile");
 	assert.match(check("board:mobile").assertions.join("|"), /主标题、按钮.*返回入口/);
 	assert.doesNotMatch(check("board:mobile").assertions.join("|"), /红色/);
+});
+
+test("按断言选择证据，文字和请求走功能验证，布局与明确要求保留视觉复核", () => {
+	const checks = verificationItems({ snapshot: {}, acceptance: [
+		"登录按钮文案改为继续", "点击保存按钮后只发送一次请求", "弹窗关闭后保留已填内容", "重复提交返回 409",
+		"移动端弹窗不能遮挡提交按钮", "订单弹窗位置", "提交按钮文字不能截断", "空状态显示插图"
+	] });
+	const cases = checks.map(row => ({ title: row.title, checkIds: [row.id] }));
+	attachVisualCases(cases, checks);
+	assert.deepEqual(cases.map(row => !!row.visual), [false, false, false, false, true, true, true, true]);
+});
+
+test("返工包含下游依赖和未通过项，缺少定位依据时全量复验", () => {
+	const tasks = ["a","b","c","d"].map((taskId, i) => ({taskId,blockedBy: i === 1 ? ["a"] : i === 2 ? ["b"] : []}));
+	const checks = tasks.map(task => ({status:"passed",tasks:[task],artifacts:[]}));
+	checks.push({status:"error",tasks:[tasks[3]],artifacts:[]});
+	assert.deepEqual(reworkChecks(checks,tasks,{results:[{reflowedTaskId:"a"}]}),[...checks.slice(0,3),checks[4]]);
+	assert.deepEqual(reworkChecks(checks,tasks,{results:[]}),checks);
+});
+
+test("合并来源后技术文档仍能定位返工，两位负责人都匹配时不猜归属", () => {
+	const title = "重复提交返回 409。";
+	const checks = verificationItems({snapshot:{},acceptance:[title],documents:[{id:"tech",kind:"technical",title:"提交",markdown:title}]});
+	const run = { cases:[{caseId:"c1",checkIds:[checks[0].id]}], results:[{caseId:"c1",status:"failed",title,
+		diagnosis:{kind:"code",reason:"写入重复记录并返回 200"}}] };
+	const tasks = ["tech","other"].map((id,i) => ({taskId:id,ready:true,basisRefs:[id],ownerSessionId:"u"+i}));
+	const group = () => triageRun(run,tasks,checks,new Map([["u0","A"],["u1","B"]])).groups[0];
+	assert.equal(group().taskId, "tech");
+	tasks[1].basisRefs = ["acceptance:1"];
+	assert.equal(group().reason, "ambiguous");
+	tasks[1].report = {artifacts:[{checkIds:["acceptance:1"]}]};
+	assert.equal(group().taskId, "other");
+});
+
+test("只验收已定行为，排除嵌套建议、表头和示例，合并重复规则并保留来源", () => {
+	const title = "登录按钮文案改为“继续”。";
+	const items = verificationItems({
+		snapshot: {}, acceptance: [title],
+		prd: { markdown: [
+			"## 本次变化", title, "## 背景", "旧文案容易让用户误解。", "## 可选增强", "可考虑增加二次确认。",
+			"### 交互", "增加一次弹窗。", "## 验收场景", "| 条件 | 结果 |", "| --- | --- |", "| 登录页面打开 | 按钮为“继续” |",
+			"## 建议", "展示说明弹窗。", "## 背景色", "按钮必须保持蓝色。", "```mermaid", "flowchart TD", "A --> B", "```"
+		].join("\n") },
+		documents: [{ id: "t", title: "登录", kind: "technical", markdown: [
+			"## 备选方案", "引入可配置文案。", "## 待核实", "是否需要灰度开关？", "## 接口约束",
+			"- **登录按钮文案改为“继续”**", "失败返回 401。", "可考虑重试。", "缓存一天（待核实）。"
+		].join("\n") }]
+	});
+	assert.deepEqual(items.map(item => item.title), [title, "| 登录页面打开 | 按钮为“继续” |", "按钮必须保持蓝色。", "失败返回 401。"]);
+	assert.equal(items[0].id, "acceptance:1");
+	assert.deepEqual(items[0].sourceIds, ["acceptance:1", "prd", "t"]);
+	const task = { projectId: "p", requirementId: "r", designVersion: 1, taskId: "task", basisRefs: ["t"] };
+	const rows = verificationCoverage(items, [], [task], "p", "r", 1);
+	assert.deepEqual(rows.filter(row => row.tasks.length).map(row => row.title), [title, "失败返回 401。"]);
+});
+
+test("不同画板的同名批注各自验收，待核实意见不成为视觉断言", () => {
+	const items = verificationItems({
+		snapshot: { artboards: { a: { title: "首页" }, b: { title: "详情" } } },
+		comments: [{ target: "a", body: "保留返回按钮" }, { target: "b", body: "保留返回按钮" },
+			{ target: "a", body: "返回按钮加粗（待核实）" }]
+	});
+	assert.deepEqual(items.slice(2).map(row => row.visual.boardId), ["a", "b"]);
+	assert.doesNotMatch(JSON.stringify(items), /加粗/);
 });
 
 test("确认稿截图只使用指定项目冻结的依赖和画板，缺少参考图时不访问当前版本", async () => {
