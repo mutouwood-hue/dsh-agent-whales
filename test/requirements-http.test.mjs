@@ -437,3 +437,56 @@ test("无设计的需求可在当前对话开工，按范围与版本交接冻�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("确认稿核对任务快照，拒绝并发变化，同步首页、任务和验收，旧发送记录只关联进度", async () => {
+  const dir = freshStore();
+  const sent = [];
+  const host = await boot(id => sent.push(id));
+  try {
+    const token = (await host.call("GET", "/activity")).body.controlToken;
+    const call = async (method, url, body) => (await host.call(method, url, body, token)).body;
+    async function post(url, body) {
+      const result = await call("POST", url, body);
+      assert.equal(result.code, 200, JSON.stringify(result));
+      return result.data;
+    }
+    const { project: { projectId } } = await post("/projects", { name: "账号", mainSessionId: "session-a" });
+    const base = "/projects/" + projectId;
+    const url = base + "/development-basis";
+    const { requirement: { reqId } } = await post(base + "/requirements", { title: "登录", prd: { markdown: "验证码错误时保留手机号" } });
+    const req = base + "/requirements/" + reqId;
+    const add = async subject => (await post("/tasks", { projectId, requirementId: reqId, subject })).task.taskId;
+    const a = await add("输入");
+    const b = await add("接口");
+    const c = await add("测试");
+    const preview = () => post(url, { reqId, sources: [], action: "preview" });
+    const confirm = (v, included) => ({ reqId, sources: [], action: "confirm", digest: v.digest,
+      expectedRevision: v.revision, taskSelection: { snapshot: v.taskCandidates, included } });
+    const old = await preview();
+    const command = "/tasks/" + b + "/commands";
+    await post(command, { projectId, action: "assign-and-dispatch", owner: "session-a", expectedRevision: 1 });
+    const duplicate = await call("POST", command, { projectId, action: "dispatch", expectedRevision: 2 });
+    assert.equal(duplicate.code, 40701);
+    assert.deepEqual(sent, ["session-a"]);
+    assert.equal((await call("POST", url, confirm(old, [a, b]))).code, 40902);
+    const fresh = await preview();
+    assert.equal(fresh.taskCandidates.length, 3);
+    assert.equal(fresh.taskCandidates.find(row => row.taskId === b).linkOnly, true);
+    assert.notEqual((await call("POST", url, confirm(fresh, ["missing"]))).code, 200);
+    await post(url, confirm(fresh, [a, b]));
+    const detail = (await call("GET", req)).data.requirement;
+    assert.deepEqual(detail.taskIds.sort(), [a, b].sort());
+    assert.equal(detail.counts.tasks, 2);
+    assert.equal(detail.otherTaskCount, 1);
+    const rows = (await call("GET", "/tasks?projectId=" + projectId)).data.tasks;
+    assert.equal(rows.find(row => row.taskId === a).designVersion, 1);
+    assert.equal(rows.find(row => row.taskId === b).designVersion, undefined);
+    assert.equal(rows.find(row => row.taskId === b).dispatch.status, "sent");
+    assert.equal(rows.find(row => row.taskId === c).designVersion, undefined);
+    assert.equal((await call("POST", req + "/e2e", { expectedVersion: 1, requireReady: true })).code, 40701);
+    assert.equal((await preview()).taskCandidates, undefined, "同一份确认稿不再重复核对");
+  } finally {
+    await host.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

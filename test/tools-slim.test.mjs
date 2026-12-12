@@ -213,6 +213,21 @@ test("whales_requirement：校验与边界——标题必填 / 长度；update �
   });
 });
 
+test("普通对话可用标题和目标建立需求并继续修改，创建本身不拆任务", async () => {
+  await withApp({}, async ({ app, as }) => {
+    const tool = app.tools.whales_requirement;
+    const actor = as("session-c");
+    const first = await tool.execute({ action: "create", title: "登录", goal: "支持短信登录" }, actor);
+    assert.ok(first.projectId);
+    const updated = await tool.execute({ action: "update", reqId: first.requirement.reqId,
+      expectedRevision: first.requirement.revision, goal: "支持短信或密码登录" }, actor);
+    assert.equal(updated.requirement.goal, "支持短信或密码登录");
+    const list = await tool.execute({ action: "list" }, actor);
+    assert.deepEqual(list.requirements.map((item) => item.reqId), [first.requirement.reqId]);
+    assert.equal(list.requirements[0].counts.tasks, 0);
+  });
+});
+
 // ── whales_canvas_inspect ───────────────────────────────────────────────────
 
 test("whales_canvas_inspect：projectId 可省略（= 调用者所在项目，替代被删的 list）；给了就读指定项目；两者都没有给明确错误", async () => {

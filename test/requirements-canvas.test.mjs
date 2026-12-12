@@ -83,7 +83,12 @@ function makeFetch(state) {
     const method = (init && init.method) || "GET";
     if (target === "/projects/p1") return ok({ project });
     if (target === "/projects/p1/mcp-links") return ok({ projectId: "p1", available: [], links: [], members: [], mainSessionId: "m" });
-    if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: [] });
+    if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: state.tasks || [] });
+    if (target === "/tasks" && method === "POST") {
+      const task = { ...JSON.parse(init.body), taskId: "created", status: "pending" };
+      state.tasks.push(task);
+      return ok({ task });
+    }
     if (target === "/sessions") return ok({ source: "host", sessions: [] });
     if (target.startsWith("/canvas") && method === "PUT") {
       const put = JSON.parse(init.body);
@@ -166,6 +171,56 @@ test("画布的新需求入口能保存需求，提交期间重复触发只写�
     collect(c.view.tree, dialogs, (n) => n.props.role === "dialog");
     assert.equal(dialogs[0].props["aria-label"], "场地确认");
     assert.ok(c.flow().nodes.some((node) => node.id === "req:new"), "新需求要出现在画布");
+  } finally { c.restore(); }
+});
+
+test("已有需求仍可新建；详情只列本需求的执行任务，重复提交只添加一次；更多操作独立派活", async () => {
+  const state = { puts: [], rows: [row({ projectId: "p1", reqId: "new", title: "手机号登录" })], tasks: [
+    { taskId: "a", subject: "短信接口", requirementId: "new", status: "in_progress", report: { status: "done" } },
+    { taskId: "b", subject: "别的需求", requirementId: "other", status: "pending" },
+    { taskId: "c", subject: "已删除任务", requirementId: "new", status: "deleted" }
+  ] };
+  const c = await renderCanvas(state);
+  const find = (fn, root = c.view.tree) => {
+    const hits = [];
+    collect(root, hits, fn);
+    return hits[0];
+  };
+  const button = (key) => find((n) => n.type === "button" && texts(n) === KEY(key));
+  const click = async (node) => { node.props.onClick(); c.view.rerender(); await c.view.settle(8); };
+  async function create(title) {
+    const form = find((n) => n.props.className === "daw-req-tasks" || n.props.role === "dialog");
+    const input = find((n) => n.type === "input" && n.props.className === "daw-wb-input", form);
+    input.props.onChange({ target: { value: title } });
+    c.view.rerender();
+    const submit = button("common.confirm");
+    assert.equal(submit.props.disabled, false);
+    await Promise.all([submit.props.onClick(), submit.props.onClick()]);
+    await c.view.settle(8);
+  }
+  try {
+    assert.ok(button("canvas.req.new"));
+    assert.ok(!button("tasks.new") && !button("tasks.newStandalone"));
+    await click(c.flow().nodes.find((n) => n.id === "req:new").data.el);
+    await click(find((n) => n.props["data-review-tab"] === "tasks"));
+    const panel = () => find((n) => n.props.role === "tabpanel" && !n.props.hidden);
+    assert.match(texts(panel()), /短信接口.*work.done/);
+    assert.doesNotMatch(texts(panel()), /别的需求|已删除任务/);
+    await click(button("tasks.add"));
+    assert.match(texts(panel()), /手机号登录/);
+    await create("补验证码输入框");
+    assert.equal(state.tasks.length, 4);
+    assert.equal(state.tasks.at(-1).requirementId, "new");
+    assert.match(texts(panel()), /补验证码输入框/);
+    const close = find((n) => n.type === "button" && n.props["aria-label"] === KEY("common.close"));
+    await click(close);
+    const more = find((n) => n.props["aria-label"] === KEY("canvas.moreActions"));
+    more.props.onChange({ target: { value: "0" } });
+    c.view.rerender();
+    await create("检查环境");
+    assert.equal(state.tasks.length, 5);
+    assert.equal(state.tasks.at(-1).standalone, true);
+    assert.equal(state.tasks.at(-1).requirementId, undefined);
   } finally { c.restore(); }
 });
 

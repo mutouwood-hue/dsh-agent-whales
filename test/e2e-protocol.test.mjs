@@ -335,6 +335,9 @@ test("buildRunBrief：带运行 / 需求 / 设计版本 / 被测地址 / 每条�
   assert.match(text, /c1\s+A/);
   assert.match(text, /c2\s+B/);
   assert.match(text, /whales_e2e_report/);
+  assert.match(text, /同一次操作.*只做一次/);
+  assert.match(text, /observations/);
+  assert.match(text, /小改动.*高风险.*探索/);
   assert.match(text, /finish: true/);
   assert.doesNotMatch(buildRunBrief(run, null, undefined), /被测地址/, "没配地址就不写");
 });

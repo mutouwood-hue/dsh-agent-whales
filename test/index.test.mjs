@@ -5129,6 +5129,43 @@ describe("需求主线 P1：requirementId 贯穿", () => {
     assert.equal(cross.body.code, 40401, "别的项目的需求不能认领：" + JSON.stringify(cross.body));
   });
 
+  test("手动独立任务与明确独立的提案均不建需求、不计入未归类；不接受冲突归属", async () => {
+    const { h, projectId } = await setup();
+    const task = await h.call("POST", `${base}/tasks`, { projectId, subject: "查日志", standalone: true });
+    assert.equal(task.body.data.task.standalone, true);
+    const input = { standalone: true, items: [{ key: "check", title: "检查环境" }] };
+    const submitted = await h.tools.whales_propose_tasks.execute(input, asA);
+    assert.equal(submitted.standalone, true);
+    assert.equal(submitted.requirementId, undefined);
+    assert.deepEqual(await reqs(h, projectId), []);
+    const first = await newReq(h, projectId, { title: "登录" });
+    const p = await h.tools.whales_propose_tasks.execute({ ...input, projectId }, asA);
+    const conflict = { projectId, standalone: true, requirementId: first.reqId };
+    await assert.rejects(h.tools.whales_propose_tasks.execute({ ...input, ...conflict }, asA), /独立任务/);
+    assert.notEqual((await h.call("POST", `${base}/tasks`, { ...conflict, subject: "冲突" })).body.code, 200);
+    const result = await h.call("POST", `${base}/proposals/${p.proposalId}/confirm`, { leadSessionId: "session-a", version: p.version, requestId: "independent" });
+    assert.equal(result.body.data.created.length, 1);
+    const tasks = (await h.call("GET", `${base}/tasks?projectId=${projectId}`)).body.data.tasks;
+    assert.equal(tasks.length, 2);
+    assert.ok(tasks.every((item) => item.standalone && !item.requirementId));
+    assert.deepEqual((await reqs(h, projectId)).map((r) => r.counts.tasks), [0]);
+  });
+
+  test("项目主对话缺省使用当前项目；多需求不猜测，也不覆盖已提交的提案", async () => {
+    const { h, projectId } = await setup();
+    const first = await newReq(h, projectId, { title: "登录" });
+    const input = { items: [{ key: "web", title: "登录表单" }] };
+    const p = await h.tools.whales_propose_tasks.execute(input, asA);
+    assert.equal(p.requirementId, first.reqId);
+    await newReq(h, projectId, { title: "导出" });
+    await assert.rejects(h.tools.whales_propose_tasks.execute(input, asA), /确认所属需求/);
+    const view = (await h.call("GET", `${base}/proposals?leadSessionId=session-a`)).body.data.proposal;
+    assert.equal(view.version, p.version);
+    assert.equal(view.requirementId, first.reqId);
+    const updated = await h.tools.whales_propose_tasks.execute({ ...input, requirementId: first.reqId }, asA);
+    assert.equal(updated.version, p.version + 1);
+  });
+
   test("首次画图：项目里还没有需求就建第一个（项目名 + 目标），流程图 / 原型都归在它名下", async () => {
     const { h, projectId } = await setup();
     assert.deepEqual(await reqs(h, projectId), []);
@@ -5436,7 +5473,13 @@ describe("办公室实时子 agent 名册", () => {
 test("画布背景：跨项目只读引用自动整理、主对话按需读取、权限撤销和模型选择", async () => {
   const calls = [], notices = [];
   let model = "main-v1";
-  const events = [{ type:"user/message", seq:5, data:{ source:{kind:"user"}, content:[{ type:"text", text:"排查移动端" }] } }];
+  const events = [
+    { type:"user/message", seq:5, data:{ source:{kind:"agent-message"}, content:[{ type:"text", text:"排查移动端" }] } },
+    { type:"turn/start", seq:6, data:{ turn:1 } },
+    { type:"user/message", seq:7, data:{ source:{kind:"agent-message"}, content:[{ type:"text", text:"【画布自动更新】旧自动通知" }] } },
+    { type:"user/message", seq:8, data:{ source:{kind:"runtime-context"}, content:[{ type:"text", text:"宿主上下文" }] } }
+  ];
+  assert.deepEqual(host.foldMessages(events),[]);
   const h = m6Harness({
     agents: { get: id => id === "session-context-main" ? { id, status:"running", session:{ id, requestHeader:()=>({ config:{ provider:"local", model } }) }, steer: msg => notices.push(msg) } : undefined },
     sessionQuery: { readSession: async () => ({ events }) },
@@ -5472,6 +5515,8 @@ test("画布背景：跨项目只读引用自动整理、主对话按需读取�
   assert.equal(row.relay,false);
   assert.deepEqual(row.refs,["m5"]);
   assert.equal(calls[0].model,"main-v1");
+  assert.match(calls[0].messages[0].content[0].text,/"m5":\["agent-message","排查移动端"\]/);
+  assert.doesNotMatch(calls[0].messages[0].content[0].text,/旧自动通知|宿主上下文/);
   assert.equal(calls[0].sessionId,"session-context-main");
   assert.equal(notices.length,1);
   assert.match(notices[0].content[0].text,/只读/);

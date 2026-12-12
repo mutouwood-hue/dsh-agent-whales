@@ -304,6 +304,38 @@ test("whales_e2e_report 工具：执行器上报结果 + 复制截图 + 结束�
   }
 });
 
+test("同一操作可一次上报独立结果，证据不串用，任一条无效则整次不写", async () => {
+  const { dir, app, token, b, runs } = await setup();
+  try {
+    const cases = ["点击保存按钮后只发送一次请求", "页面文字更新", "列表出现新记录", "移动端按钮不遮挡"];
+    const {run} = (await app.call("POST", runs, {driver:"tabbit-cli",cases}, token)).body.data;
+    const read = async () => (await app.call("GET", b + "/e2e/" + run.runId)).body.data.run;
+    const report = args => app.tools.whales_e2e_report.execute({runId:run.runId,caseId:"c1",status:"passed",
+      note:"网络记录中只有一条 POST，返回 201", ...args}, {agent:{id:"session-b"}});
+    const second = {caseId:"c2",status:"passed",note:"页面显示已保存"};
+    const shot = join(dir,"mobile.png");
+    writeFileSync(shot,PNG);
+    await assert.rejects(report({observations:[second,{...second,caseId:"c4"}], shots:[shot]}), /视觉取证/);
+    assert.deepEqual(filesIn(dir, run.runId), []);
+    await assert.rejects(report({observations:[second,second]}), /重复/);
+    await assert.rejects(report({observations:[{...second,note:" "}]}), /实际观察/);
+    await assert.rejects(report({observations:[{...second,status:"accepted"}]}), /status/);
+    await assert.rejects(report({observations:[second],finish:true}), /without a result/);
+    assert.ok((await read()).results.every(row => row.status === "pending"));
+    await assert.rejects(report({note:"通过。"}), /实际依据/);
+    const mixed = await report({observations:[second,{caseId:"c3",status:"failed",note:"刷新列表后缺少新记录",
+      diagnosis:{kind:"code",reason:"保存后无法读回"}}]});
+    assert.deepEqual(mixed.observations,[{caseId:"c2",status:"passed"},{caseId:"c3",status:"failed"}]);
+    assert.match(app.tools.whales_e2e_report.output.render({}, mixed)[0].text,/c1 → passed.*c2 → passed.*c3 → failed/);
+    const rows = (await read()).results;
+    assert.deepEqual(rows.map(row => row.status), ["passed","passed","failed","pending"]);
+    assert.equal(rows[1].note,second.note);
+    assert.equal(rows[2].diagnosis.kind,"code");
+    assert.equal(rows[2].by,"session-b");
+    assert.equal((await report({caseId:"c4",status:"error",note:"手机端环境不可用",finish:true})).runStatus,"error");
+  } finally { await app.close(); rmSync(dir, {recursive:true,force:true}); }
+});
+
 test("E2E 运行：重启后运行与证据文件都还在", async () => {
   const { dir, app, token, projectId, b, runs } = await setup();
   let second;

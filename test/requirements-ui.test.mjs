@@ -186,7 +186,7 @@ test("待办页：需求待办排第一，attention 翻成人话（不露内部 
   assert.match(texts, /1 项不符，在截图上批注后回流返工/, "下一步说明作为副标题");
   assert.match(texts, /去处理（打开画布）/);
   assert.doesNotMatch(texts, /e2e-mismatch|confirm-design|rework-limit/, "内部 key 不能露出来");
-  assert.match(texts, /需要我处理（3）/);
+  assert.match(texts, /我的待办（3）/);
 });
 
 test("待办文案：inbox.action.requirement 中英都有", () => {
