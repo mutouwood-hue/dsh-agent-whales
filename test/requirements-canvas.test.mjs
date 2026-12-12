@@ -206,7 +206,10 @@ test("已有需求仍可新建；详情只列本需求的执行任务，重复�
     const panel = () => find((n) => n.props.role === "tabpanel" && !n.props.hidden);
     assert.match(texts(panel()), /短信接口.*work.done/);
     assert.doesNotMatch(texts(panel()), /别的需求|已删除任务/);
-    await click(button("tasks.add"));
+    assert.ok(!button("tasks.add"));
+    const taskMenu = find((n) => n.props["aria-label"] === KEY("canvas.boardRail.more"), panel());
+    taskMenu.props.onChange({ target: { value: "add" } });
+    c.view.rerender();
     assert.match(texts(panel()), /手机号登录/);
     await create("补验证码输入框");
     assert.equal(state.tasks.length, 4);

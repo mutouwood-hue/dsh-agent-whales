@@ -1965,6 +1965,8 @@ describe("M6 report：四态 + CAS + 人机边界", () => {
     const task = reported.body.data.task;
     assert.equal(task.revision, 2, "写 report 必须把任务 revision +1");
     assert.equal(task.report.status, "done");
+    assert.equal(task.status, "completed");
+    assert.equal(task.completedAt, task.report.at);
     assert.equal(task.report.summary, "干完了");
     assert.equal(task.report.rev, 2, "report.rev 必须等于新 revision");
     assert.equal(task.report.bySessionId, "user", "缺省 bySessionId = 人");
@@ -1976,6 +1978,47 @@ describe("M6 report：四态 + CAS + 人机边界", () => {
     const stored = listed.body.data.tasks.find((item) => item.taskId === taskId);
     assert.equal(stored.report.status, "done");
     assert.equal(stored.report.rev, 2);
+    assert.equal(stored.status, "completed");
+    const file = join(h.dir, "projects.json");
+    const store = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(store.tasks[taskId].status, "completed");
+    // 模拟旧版本只保存了 done。读取兼容，重开后不得被旧回报再次标成完成。
+    store.tasks[taskId].status = "pending";
+    store.tasks[taskId].completedAt = null;
+    writeFileSync(file, JSON.stringify(store));
+    const read = async () => (await h.call("GET", `/agent-whales/api/tasks?projectId=${projectId}`)).body.data.tasks[0];
+    assert.equal((await read()).completedAt, task.report.at);
+    const command = (action, expectedRevision) => h.call("POST", `/agent-whales/api/tasks/${taskId}/commands`, { projectId, action, expectedRevision, requestId: action });
+    assert.equal((await command("verify", 2)).body.code, 200);
+    assert.equal((await command("reopen", 3)).body.code, 200);
+    const reopened = await read();
+    assert.equal(reopened.status, "pending");
+    assert.equal(reopened.completedAt, null);
+    assert.equal(reopened.report, null);
+    assert.ok(!reopened.verified);
+    assert.equal(reopened.ready, true);
+  });
+
+  test("未绑定设计稿的普通任务也能由实际负责人回报，完工才写 completed 并解锁后续任务", async () => {
+    const h = await m6Harness();
+    const projectId = await createProject(h);
+    const url = "/agent-whales/api/tasks";
+    const create = async (subject, blockedBy = []) => (await h.call("POST", url, { projectId, subject, blockedBy })).body.data.task;
+    const { taskId } = await create("A");
+    const next = await create("C", [taskId]);
+    const list = async () => (await h.call("GET", url + "?projectId=" + projectId)).body.data.tasks;
+    const assigned = await h.call("POST", url + "/" + taskId + "/commands", { projectId, action: "assign", owner: "session-a", expectedRevision: 1, requestId: "assign" });
+    assert.equal(assigned.body.code, 200);
+    const report = (id, status, expectedRevision) => h.tools.whales_requirement.execute({
+      action: "handoff_report", taskId, expectedRevision, report: { status, summary: "已核对" }
+    }, { agent: { id } });
+    await assert.rejects(report("session-b", "done", 2), /40301/);
+    const draft = await report("session-a", "draft", 2);
+    assert.equal((await list()).find(t => t.taskId === next.taskId).ready, false);
+    await report("session-a", "done", draft.revision);
+    const rows = await list();
+    assert.equal(rows.find(t => t.taskId === taskId).status, "completed");
+    assert.equal(rows.find(t => t.taskId === next.taskId).ready, true);
   });
 
   test("report：CAS 冲突 40902 + latestVersion；worker 越权 40708；worker 可发起退回；人可关", async () => {
@@ -2000,6 +2043,8 @@ describe("M6 report：四态 + CAS + 人机边界", () => {
     const workerAsk = await h.call("PUT", `/agent-whales/api/tasks/${taskId}/report`, { projectId, expectedRevision: 2, report: { status: "human_action", summary: "需要人给个线上账号" }, bySessionId: "session-worker" });
     assert.equal(workerAsk.body.code, 200, JSON.stringify(workerAsk.body));
     assert.equal(workerAsk.body.data.task.report.status, "human_action");
+    assert.notEqual(workerAsk.body.data.task.status, "completed");
+    assert.equal(workerAsk.body.data.task.completedAt, null);
 
     // worker 想自己关回 done → 40708（退回结论只能人改）
     const workerClose = await h.call("PUT", `/agent-whales/api/tasks/${taskId}/report`, { projectId, expectedRevision: 3, report: { status: "done" }, bySessionId: "session-worker" });

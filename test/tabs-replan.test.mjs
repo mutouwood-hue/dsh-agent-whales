@@ -1,5 +1,4 @@
-// 重新规划 R4：项目内页签 6 → 4（画布 · 需求 · 表格 · 办公室）。
-// 任务 + 执行 并入「表格」；简报并入「需求」页底部。
+// 项目以画布和办公室为主，任务明细保留进度入口和旧链接。
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createMount, createReactShim, installDocumentStub, loadPlugin } from "./harness.mjs";
@@ -52,25 +51,53 @@ async function mountPage(name, props) {
   return { t, view, restore: () => { if (original === undefined) delete globalThis.fetch; else globalThis.fetch = original; } };
 }
 
-test("项目页签显示画布、任务和办公室，任务角标说明未完成数", async () => {
-  const c = await mountPage("WbTabs", { route: { kind: "workbench", projectId: "p1", tab: "canvas" }, reqAttention: 2, openTasks: 3, runningTasks: 4 });
+test("项目一级页签只保留画布和办公室", async () => {
+  const c = await mountPage("WbTabs", { route: { kind: "workbench", projectId: "p1", tab: "canvas" } });
   try {
-    const tabs = byClass(c.view.tree, "daw-wb-tab");
-    assert.deepEqual(tabs.map((n) => texts(n).replace(/\d+$/, "")), [KEY("tab.canvas"), KEY("tab.table"), KEY("tab.office")]);
-    assert.equal(texts(tabs[1]), KEY("tab.table") + "7", "任务页签角标 = 待办任务 + 在跑任务");
-    assert.equal(tabs[1].props["aria-label"], KEY("tab.table") + " · " + KEY("tab.table.count", { count: 7 }));
-    assert.equal(c.t.WB_TEXT.zh["tab.table"], "任务");
-    assert.doesNotMatch(texts(c.view.tree), /tab\.(tasks|brief|exec)\b/);
+    assert.deepEqual(byClass(c.view.tree, "daw-wb-tab").map(texts), [KEY("tab.canvas"), KEY("tab.office")]);
   } finally { c.restore(); }
 });
 
-test("表格页 = 任务表 + 执行：两块都在、都用面板外壳（只有一个页面标题）；任务表里的任务照常出现；不再嵌套整页外壳", async () => {
+test("项目进度可打开全部明细或定位单个异常任务，明细能返回画布", async () => {
+  let target;
+  const onNavigate = route => { target = route; };
+  const tasks = [
+    { taskId: "a", subject: "已完工", status: "completed" },
+    { taskId: "b", subject: "待处理", status: "pending", blockedReason: "等待前置" }
+  ];
+  const c = await mountPage("WbProgressSummary", { project, sessions: [], requirements: [], tasks, onNavigate });
+  try {
+    const rows = byClass(c.view.tree, "daw-progress-item");
+    assert.equal(rows.length, 2);
+    rows[0].props.onClick();
+    assert.equal(target.inboxTask.taskId, "b");
+    const buttons = [];
+    collect(c.view.tree, buttons, n => typeof n.props.onClick === "function" && texts(n) === KEY("project.details"));
+    buttons[0].props.onClick();
+    assert.deepEqual(target, { kind: "workbench", projectId: "p1", tab: "table" });
+  } finally { c.restore(); }
+  const tabs = await mountPage("WbTabs", { route: target, onNavigate });
+  try {
+    const back = byClass(tabs.view.tree, "daw-wb-tab")[0];
+    assert.equal(texts(back), KEY("canvas.proto.back"));
+    back.props.onClick();
+    assert.equal(target.tab, "canvas");
+  } finally { tabs.restore(); }
+});
+
+test("任务明细收起手动补任务，未收到进度时不重复显示空执行区或自动派发设置", async () => {
   const c = await mountPage("WbTablePage", {});
   try {
     assert.equal(byClass(c.view.tree, "daw-wb-h1").length, 0, "嵌入的两块不能各自再带一个整页标题（h1 只应由外层页面给）");
     const titles = byClass(c.view.tree, "daw-wb-panel-title").map((n) => texts(n));
     assert.ok(titles.includes(KEY("tab.tasks")), "有「任务」分区：" + titles.join("|"));
-    assert.ok(titles.includes(KEY("tab.exec")), "有「执行」分区：" + titles.join("|"));
+    assert.ok(!titles.includes(KEY("tab.exec")));
+    assert.doesNotMatch(texts(c.view.tree), /tasks.new|auto.title/);
+    const menus = [];
+    collect(c.view.tree, menus, n => n.props["aria-label"] === KEY("canvas.boardRail.more"));
+    menus[0].props.onChange({ target: { value: "add" } });
+    c.view.rerender();
+    assert.match(texts(c.view.tree), /tasks.new/);
     assert.match(texts(c.view.tree), /实现导入/, "任务表里有任务");
     assert.equal(byClass(c.view.tree, "daw-wb-page").length, 0, "没有嵌套的整页外壳");
   } finally { c.restore(); }
@@ -92,9 +119,9 @@ test("需求列表页底部有「项目简报」（原简报页并入）", async
   } finally { c.restore(); }
 });
 
-test("页签文案：新增 table 键中英都有；tab.tasks / tab.brief / tab.exec 仍在（作为表格与需求页里的分区标题）", () => {
+test("项目进度与明细中英文案齐全，兼容原有路由", () => {
   const t = loadPlugin().plugin.__test;
-  for (const lang of ["zh", "en"]) for (const key of ["tab.table", "tab.note.table", "tab.tasks", "tab.brief", "tab.exec"]) assert.ok(t.WB_TEXT[lang][key], lang + " 缺 " + key);
+  for (const lang of ["zh", "en"]) for (const key of ["project.summary", "project.details", "tab.tasks", "tab.brief", "tab.exec"]) assert.ok(t.WB_TEXT[lang][key], lang + " 缺 " + key);
   assert.equal(typeof t.wbTabOf, "function");
   assert.equal(t.wbTabOf("tasks"), "table");
   assert.equal(t.wbTabOf("exec"), "table");
@@ -184,7 +211,7 @@ test("外壳按页签选页面：table → 表格页、office → 办公室页�
       api.wbRoute.set({ kind: "workbench", projectId: "p1", tab: api.wbTabOf(oldTab) });
       assert.equal(find(api.WhaleWorkbench({}), api[name]).length, 1, "旧页签 " + oldTab + " → " + name);
     }
-    // 外壳的页签条也只有 3 个
+    // 外壳只显示一个导航栏
     api.wbRoute.set({ kind: "workbench", projectId: "p1", tab: "canvas" });
     const tabsEl = find(api.WhaleWorkbench({}), api.WbTabs);
     assert.equal(tabsEl.length, 1);

@@ -108,7 +108,7 @@ test("右侧栏窄模式：没有内部侧栏，顶栏只保留刷新与齿轮�
   const tree = render(h(api.WhaleWorkbench, { narrow: true, route: { kind: "workbench", projectId: "p1", tab: "canvas" } }));
   assert.equal(findByClass(tree, "daw-wb-side").length, 0, "右侧栏不再渲染内部侧栏");
   assert.equal(findByClass(tree, "daw-wb")[0].props["data-narrow"], "true");
-  assert.equal(findByClass(tree, "daw-wb-tab").length, 3, "画布/表格/办公室，无独立需求页");
+  assert.equal(findByClass(tree, "daw-wb-tab").length, 2, "画布和办公室，任务明细从项目进度进入");
   assert.doesNotMatch(textOf(tree), /编排|搜索项目|一键回退/);
   assert.match(textOf(tree), /⚙/);
   api.wbCache.reset();
