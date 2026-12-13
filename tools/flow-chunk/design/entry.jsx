@@ -466,13 +466,14 @@ function SandboxPreview(props) {
 				setCommentNote(payload.data && payload.data.delivered === "sent" ? "标注已保存并发送" : "标注已保存，送达待确认");
 				setPendingPick(null);
 				setCommentText("");
+				onChanged?.();
 			} else {
 				setCommentNote("失败：" + String((payload && payload.msg) || "未知错误"));
 			}
 		} catch (error) {
 			setCommentNote("失败：" + String(error && error.message || error));
 		} finally { setCommentSending(false); }
-	}, [pendingPick, commentText, commentSending, projectId, kind, id, token]);
+	}, [pendingPick, commentText, commentSending, projectId, kind, id, token, onChanged]);
 
 	const saveEdit = useCallback(async (patch) => {
 		if (pendingPick === null || !pendingPick.wsrc) { setEditNote("这个元素没有源码锚点，请用标注让 AI 改"); return; }
@@ -622,11 +623,12 @@ function SandboxPreview(props) {
 		state.status === "ok" && state.info?.missingCssVariables?.length ? React.createElement("div", {
 			role: "status", style: { position: "absolute", left: 8, right: 8, bottom: 8, padding: "5px 8px", borderRadius: 6, background: "#fff5df", color: "#784a09", fontSize: 11, overflowWrap: "anywhere", pointerEvents: "none" }
 		}, "样式缺少 CSS 变量 " + state.info.missingCssVariables.join("、")) : null,
-		interaction !== "view" ? React.createElement("div", { style: { position: "absolute", left: 8, top: 6, zIndex: 2, font: "11px system-ui", padding: "3px 8px", borderRadius: 999, background: "#2563eb", color: "#fff" } }, interaction === "edit" ? "直接改：点选元素" : "标注：点选元素") : null,
+		interaction !== "view" ? React.createElement("div", { style: { position: "absolute", left: 8, top: 6, zIndex: 2, font: "11px system-ui", padding: "3px 8px", borderRadius: 999, background: "var(--daw-brand, #2563eb)", color: "#fff", pointerEvents: "none" } }, interaction === "edit" ? "直接改：点选元素" : "标注：点选元素") : null,
 		pendingPick !== null && interaction === "annotate" ? React.createElement("div", {
-			style: { position: "absolute", left: 8, right: 8, bottom: 8, zIndex: 3, background: "#fff", border: "1px solid #2563eb", borderRadius: 8, padding: "8px 10px", boxShadow: "0 8px 24px rgba(15,23,42,.18)", font: "12px system-ui" }
+			className: "daw-design-comment nodrag nopan nowheel",
+			style: { position: "absolute", left: 8, right: 8, bottom: 8, zIndex: 3, background: "var(--daw-glass-panel, #fff)", backdropFilter: "var(--daw-glass-filter)", border: "1px solid var(--daw-border, #dce2ee)", borderRadius: 12, padding: "10px 12px", boxShadow: "0 8px 24px rgba(15,23,42,.14)", font: "12px system-ui", maxHeight: "calc(100% - 16px)", overflow: "auto", boxSizing: "border-box" }
 		},
-			React.createElement("div", { style: { color: "#5b6577", marginBottom: 4 } },
+			React.createElement("div", { style: { color: "var(--daw-text-secondary, #5b6577)", marginBottom: 6 } },
 				(String(pendingPick.tag || "元素")) + (pendingPick.line ? " · 第 " + pendingPick.line + " 行" : "") +
 				(Number(pendingPick.count) > 1 ? " · 同款第 " + (Number(pendingPick.nth) + 1) + " 个" : "")
 			),
@@ -641,7 +643,7 @@ function SandboxPreview(props) {
 				value: commentText,
 				placeholder: "这里要怎么改？（例如：标题太大 / 换个颜色）",
 				onChange: (event) => setCommentText(event.target.value),
-				style: { width: "100%", boxSizing: "border-box", height: 56, resize: "vertical", font: "12px system-ui", padding: 6, borderRadius: 6, border: "1px solid #dce2ee" }
+				style: { width: "100%", boxSizing: "border-box", height: 56, resize: "vertical", font: "13px system-ui", padding: 8, borderRadius: 8, background: "var(--daw-surface, #fff)", color: "var(--daw-text, #172033)", border: "1px solid var(--daw-border, #dce2ee)" }
 			}),
 			React.createElement("div", { style: { display: "flex", gap: 6, marginTop: 6, alignItems: "center" } },
 				React.createElement(controls.Button, { type: "button", className: "daw-wb-btn", onClick: submitComment, disabled: commentSending || String(commentText || "").trim() === "" }, "提交"),

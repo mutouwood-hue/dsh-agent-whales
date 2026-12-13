@@ -192,3 +192,27 @@ test("分组先展示待判断项，按任务批量回流排除环境和存疑�
 	assert.deepEqual(calls[1][1].assignments, [{caseId:"c2", taskId:"t1", revision:3}]);
 	assert.equal(button(fixture({ triage, results }, { historical: true }).view.tree, "按任务回流"), undefined);
 });
+
+test("逐屏验收只翻匹配结果，输入框不抢按键，退出后恢复原用例视图", () => {
+	const { view } = fixture();
+	button(view.tree, "逐屏验收").props.onClick();
+	view.rerender();
+	const dialog = () => find(view.tree, n => n.props.className?.includes("daw-walk-modal"))[0];
+	const press = (key, input = false) => {
+		dialog().props.onKeyDown({ key, target: { closest: () => input }, preventDefault() {}, stopPropagation() {} });
+		view.rerender();
+	};
+	const shots = () => tag(view.tree, "img").map(n => n.props.alt);
+	assert.ok(shots().includes("a 1.png"));
+	press("ArrowRight", true);
+	assert.ok(shots().includes("a 1.png"));
+	press("ArrowRight");
+	assert.deepEqual(shots(), ["desktop.png"]);
+	button(view.tree, "验收异常").props.onClick();
+	view.rerender();
+	press("ArrowRight");
+	assert.ok(shots().includes("a 1.png"));
+	press("Escape");
+	assert.equal(dialog(), undefined);
+	assert.ok(button(view.tree, "逐屏验收"));
+});

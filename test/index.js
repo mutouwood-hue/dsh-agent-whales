@@ -23,6 +23,7 @@ import "./workbench.test.mjs";
 import "./sidebar-session.test.mjs";
 // 画布内需求审查、窄侧栏与无干扰刷新。
 import "./canvas-review-refresh.test.mjs";
+import "./canvas-walk.test.mjs";
 import "./workbench-draft.test.mjs";
 import "./workbench-replay.test.mjs";
 import "./workbench-canvas.test.mjs";
