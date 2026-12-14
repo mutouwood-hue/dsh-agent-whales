@@ -51,6 +51,7 @@ import "./office.test.mjs";
 // show_view 卡片 + 侧聊（2026-11-18）：宿主逻辑 / 视图 chunk（真 React）/ 真 HTTP 端到端。
 import "./view-host.test.mjs";
 import "./view-chunk.test.mjs";
+import "./document-preview.test.mjs";
 import "./view-e2e.test.mjs";
 // 需求主线 P0（2026-11-19）：需求实体的纯逻辑层——清洗 / 阶段推导 / 「未归类」迁移。
 import "./requirements.test.mjs";
