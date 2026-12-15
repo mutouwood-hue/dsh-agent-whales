@@ -461,7 +461,7 @@ test("新画布：流程图分组、节点和连线进 ReactFlow；AI 角标与�
     const target = String(url).replace("/agent-whales/api", "");
     calls.push({ target, init });
     let data = canvasFetch(target);
-    if (target.startsWith("/canvas?")) data = ok({ rev: 7, nodes: {}, elements: FLOW_ELEMENTS });
+    if (target.startsWith("/canvas?")) data = ok({ rev: 7, nodes: {}, elements: FLOW_ELEMENTS, flowSources: { "flow:main": "flowchart TB\nn0 --> n1" } });
     if (target === "/canvas/elements") data = ok({ rev: 8, elements: [], locked: [], rejected: [] });
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(data) });
   };
@@ -473,6 +473,9 @@ test("新画布：流程图分组、节点和连线进 ReactFlow；AI 角标与�
     assert.ok(flowProps);
     const group = flowProps.nodes.find((node) => node.id === "flow:main");
     assert.equal(group.type, "whaleFlowGroup");
+    assert.equal(group.data.source, "flowchart TB\nn0 --> n1");
+    const copy = []; collect(flowProps.nodeTypes.whaleFlowGroup(group), copy, node => node.type === t.WbMermaidCopy);
+    assert.equal(copy[0].props.source, group.data.source);
     const composer = flowProps.nodes.find((node) => node.data.kind === "composer");
     assert.equal(group.position.x, composer.position.x, "未归属的 AI 流程图从主对话下方开始排列");
     assert.ok(group.position.y > composer.position.y + 330);

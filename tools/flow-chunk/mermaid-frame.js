@@ -4,9 +4,7 @@ const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
 let renderId = 0;
 
 function diagramTheme(dark) {
-	const [surface, text, node, border, lane, arrow] = dark
-		? ["#181B22", "#E8EAEE", "#253755", "#5774A1", "#222833", "#9FB5D6"]
-		: ["#FAFBFD", "#1B2333", "#E7EFFD", "#7C98C2", "#F0F3F9", "#506989"];
+	const { surface, ink: text, fill: node, line: border, edge: arrow, "surface-muted": lane } = dark ? palettes.dark : palettes.light;
 	return {
 		darkMode: dark, background: surface, textColor: text,
 		fontFamily: '"Noto Sans SC", system-ui, -apple-system, sans-serif', fontSize: "14px",
@@ -26,22 +24,35 @@ function reply(height, wide = false) {
 	parent.postMessage({ type: "daw-mermaid-preview", height, wide }, "*");
 }
 
-const layout = { htmlLabels: false, useMaxWidth: false, nodeSpacing: 32, rankSpacing: 36, curve: "linear" };
+const layout = { htmlLabels: false, useMaxWidth: false, nodeSpacing: 40, rankSpacing: 48, curve: "bumpY", padding: 12, wrappingWidth: 174 };
 async function render(source, exporting = false) {
 	const id = ++renderId;
 	try {
 		// Use the DSH theme for every diagram. Front matter and directives can override renderer settings.
 		if (!source.trim() || /^---\s*(?:\r?\n|$)/.test(source.trim()) || source.includes("%%{")) throw new Error("Unsupported Mermaid config");
-		const theme = diagramTheme(!exporting && colorScheme.matches);
+		const dark = !exporting && colorScheme.matches;
+		const theme = diagramTheme(dark);
+		const colors = dark ? palettes.dark : palettes.light;
+		function role(selector, token) {
+			return `${selector}{fill:${colors[token+"-fill"]}!important;stroke:${colors[token+"-line"]}!important;stroke-width:1.5px}
+				${selector.split(" > ")[0]} .label text, ${selector.split(" > ")[0]} .label tspan{fill:${colors[token+"-ink"]}!important}`;
+		}
 		mermaid.initialize({
 			startOnLoad: false, securityLevel: "strict", suppressErrorRendering: true,
 			maxTextSize: 12000, maxEdges: 100, htmlLabels: false,
 			theme: "base", look: "classic", themeVariables: theme,
-			themeCSS: `.node rect.label-container,rect.actor{rx:7px;ry:7px}
+			themeCSS: `.node rect.label-container:not([rx]),rect.actor{rx:10px;ry:10px}
+				.node .label text,.node .label tspan{font-weight:600}
+				.node rect.label-container{stroke-width:1.5px}
+				.flowchart-link{stroke-width:1.6px;stroke-linejoin:round;stroke-linecap:round}
+				.edgeLabel text,.edgeLabel tspan{font-size:12px;font-weight:600;fill:${colors["edge-ink"]}}
+				${role(".node.dawStart > .label-container path", "key")}
+				${role(".node.dawEnd > .label-container path", "ok")}
+				${role(".node:has(> polygon[points]) > polygon.label-container", "check")}
 				text.actor,.cluster-label text{font-weight:650}
 				.swimlane-title{fill:${theme.primaryColor}!important}
 				.edgeLabel text{paint-order:stroke;stroke:${theme.edgeLabelBackground};stroke-width:4px;stroke-linejoin:round}`,
-			flowchart: layout, swimlane: layout,
+			flowchart: { ...layout, curve: /(?:flowchart|graph)\s+(?:LR|RL)\b/.test(source) ? "bumpX" : layout.curve }, swimlane: layout,
 			sequence: { useMaxWidth: false, actorMargin: 44, messageMargin: 32, mirrorActors: false }
 		});
 		const { svg } = await mermaid.render("diagram-svg-" + id, source);

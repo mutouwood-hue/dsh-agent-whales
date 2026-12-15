@@ -52,3 +52,28 @@ test("Mermaid iframe 在挂载后设置 srcdoc，避免隐藏预渲染量出 0 �
 	assert.match(source, /frame\.current\.srcdoc = chunk\.lib\.html/);
 	assert.doesNotMatch(source, /ref: frame, srcDoc:/);
 });
+
+test("Mermaid 复制保留源码注释、缩进与空行，排除 Markdown 围栏", () => {
+	const api = loadPlugin().plugin.__test;
+	const code = "flowchart LR\n  %% 保留注释\n\n  A -->|通过| B";
+	const tree = api.WbDocumentMarkdown({ text: "开头\n~~~mermaid\n" + code + "\n~~~\n结尾" });
+	const copies = [];
+	walk(tree, node => {
+		if (node.type === api.WbMermaidDiagram) walk(node.type(node.props), child => {
+			if (child.type === api.WbMermaidCopy) copies.push(child.props.source);
+		});
+	});
+	assert.deepEqual(copies, [code]);
+});
+
+test("多张画布分别生成 Mermaid，长文字不截断，跨图残留连线不混入", async () => {
+	const { flowSources } = await import("../lib/index.js");
+	const text = "交付前检查".repeat(16);
+	const sources = flowSources([
+		{ id:"a", kind:"flow", data:{flowId:"a", shape:"start", text} },
+		{ id:"b", kind:"flow", data:{flowId:"b", shape:"end", text:"结束"} },
+		{ id:"e", kind:"edge", data:{flowId:"a", source:"a", target:"b"} }
+	]);
+	assert.equal(sources["flow:a"], 'flowchart TB\nn0(["' + text + '"]):::dawStart');
+	assert.equal(sources["flow:b"], 'flowchart TB\nn0(["结束"]):::dawEnd');
+});

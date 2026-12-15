@@ -235,7 +235,13 @@ test("流程图保存可在对话预览的版本，分支标签与用户原文�
 	assert.deepEqual({ type: saved.type, projectId: saved.projectId, flowId: saved.flowId }, { type: "flow", projectId, flowId: "reminder" });
 	assert.match(saved.markdown, /n0\{"校验 ＂发票＂ ［字段］"\}/);
 	assert.match(saved.markdown, /n0 -->\|"缺失｜不符"\| n1/);
+	const current = async () => (await app.call("GET", "/canvas?projectId=" + projectId)).body.data.flowSources["flow:reminder"];
+	assert.equal(saved.markdown, "```mermaid\n" + await current() + "\n```");
+	assert.equal(saved.flowElements.length, 3);
+	assert.ok(saved.flowElements.every(element => !element.provenance), "只传递绘图字段");
 	assert.equal((await tool.execute({ ...graph, title: "提醒闭环第二版", nodes: [graph.nodes[0], { ...graph.nodes[1], text: "先解释再修改" }] }, { agent, callId: "flow-v2" })).chatPreview, true);
+	assert.match(await current(), /先解释再修改/);
+	assert.equal(saved.flowElements[1].data.text, "定位并确认修改");
 	assert.deepEqual((await app.call("GET", url, undefined, token)).body.data, saved);
 }));
 
