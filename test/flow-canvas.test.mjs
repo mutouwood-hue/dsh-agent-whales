@@ -327,6 +327,94 @@ test("流程图版式：缺坐标的走 dagre（自上而下）、人拖过的�
   assert.ok(fallback.pos["flow:main:chk"].y > fallback.pos["flow:main:s"].y);
 });
 
+test("流程图走线：横平竖直、不压节点、互不交叉（用户 2026-12-14：「线条还是会交叉」）", () => {
+  const { wbFlowRoutes, wbFlowRoutePath } = api();
+  // 起点 → 订单这条「平行入口」要绕到最左下，中间的合同大类又往左分出资金往来 / 无收支——
+  // 按中点一拐的走法，这几条线会互相压过去
+  const boxes = [
+    { id: "start", x: 300, y: 40, w: 200, h: 54 },
+    { id: "pick", x: 330, y: 150, w: 240, h: 100 },
+    { id: "purchase", x: 370, y: 310, w: 200, h: 36 },
+    { id: "p1", x: 350, y: 400, w: 240, h: 100 },
+    { id: "frame", x: 190, y: 560, w: 200, h: 54 },
+    { id: "once", x: 480, y: 560, w: 200, h: 54 },
+    { id: "fund", x: 20, y: 700, w: 200, h: 54 },
+    { id: "nopay", x: 260, y: 700, w: 200, h: 54 },
+    { id: "route", x: 270, y: 820, w: 240, h: 100 },
+    { id: "order", x: 20, y: 1000, w: 200, h: 54 },
+    { id: "end", x: 300, y: 1160, w: 200, h: 36 }
+  ];
+  const edges = [
+    ["start", "pick", ""], ["start", "order", "平行入口"],
+    ["pick", "purchase", "采购"], ["pick", "fund", "资金往来"], ["pick", "nopay", "无收支"],
+    ["purchase", "p1", ""], ["p1", "frame", "框架合同"], ["p1", "once", "单次合同"],
+    ["frame", "route", ""], ["once", "route", ""], ["fund", "route", ""], ["nopay", "route", ""],
+    ["route", "end", "否"], ["order", "end", ""]
+  ].map(([source, target, label], index) => ({ key: "e" + index, source, target, label }));
+  const byId = Object.fromEntries(boxes.map((box) => [box.id, box]));
+  const routed = wbFlowRoutes(boxes, edges, { left: 6, right: 800 });
+  assert.equal(routed.crossings, 0, "路由器自己数出来的交叉数也要是 0");
+
+  const pieces = (points) => points.slice(0, -1).map((from, index) => [from, points[index + 1]]);
+  const isHorizontal = ([a, b]) => a[1] === b[1];
+  // 两条线段在各自中间相交（一条横、一条竖）才算交叉；端点搭在另一条线上不算
+  const crosses = (s1, s2) => {
+    if (isHorizontal(s1) === isHorizontal(s2)) return false;
+    const h = isHorizontal(s1) ? s1 : s2, v = isHorizontal(s1) ? s2 : s1;
+    return v[0][0] > Math.min(h[0][0], h[1][0]) && v[0][0] < Math.max(h[0][0], h[1][0])
+      && h[0][1] > Math.min(v[0][1], v[1][1]) && h[0][1] < Math.max(v[0][1], v[1][1]);
+  };
+  const through = (segment, box) => {
+    const [a, b] = segment;
+    if (isHorizontal(segment)) return a[1] > box.y && a[1] < box.y + box.h && Math.max(a[0], b[0]) > box.x && Math.min(a[0], b[0]) < box.x + box.w;
+    return a[0] > box.x && a[0] < box.x + box.w && Math.max(a[1], b[1]) > box.y && Math.min(a[1], b[1]) < box.y + box.h;
+  };
+  const paths = edges.map((edge) => ({ edge, points: routed.routes[edge.key] }));
+  for (const { edge, points } of paths) {
+    const s = byId[edge.source], t = byId[edge.target];
+    assert.ok(points.length >= 2, edge.key + " 至少两个点");
+    assert.ok(Math.abs(points[0][0] - (s.x + s.w / 2)) <= 2 && Math.abs(points[0][1] - (s.y + s.h)) <= 2, edge.key + " 从出发节点底边中点出发");
+    const last = points[points.length - 1];
+    assert.ok(Math.abs(last[0] - (t.x + t.w / 2)) <= 2 && Math.abs(last[1] - t.y) <= 2, edge.key + " 落到目标节点顶边中点");
+    for (const segment of pieces(points)) {
+      assert.ok(segment[0][0] === segment[1][0] || segment[0][1] === segment[1][1], edge.key + " 横平竖直");
+      for (const box of boxes) assert.equal(through(segment, box), false, edge.key + " 不压节点 " + box.id);
+    }
+    if (edge.label) {
+      const at = routed.labels[edge.key];
+      // 标签要么落在自己的线上，要么紧挨着这段横线拐下去的那个拐角外侧（横段比标签窄时）
+      const reach = edge.label.length * 12 + 14;
+      assert.ok(at && pieces(points).some(([a, b]) => a[1] === b[1] && Math.abs(at[1] - a[1]) < 0.01
+        && at[0] >= Math.min(a[0], b[0]) - reach && at[0] <= Math.max(a[0], b[0]) + reach), edge.key + " 的标签落在自己的线上或紧挨着拐角");
+    }
+  }
+  for (let i = 0; i < paths.length; i++) {
+    for (let j = i + 1; j < paths.length; j++) {
+      for (const s1 of pieces(paths[i].points)) for (const s2 of pieces(paths[j].points)) {
+        assert.equal(crosses(s1, s2), false, paths[i].edge.key + " × " + paths[j].edge.key + " 交叉");
+      }
+    }
+  }
+  const path = wbFlowRoutePath(routed.routes["e0"], 8);
+  assert.match(path, /^M[\d.]+ [\d.]+L/);
+  assert.deepEqual(wbFlowRoutes(boxes, [], { left: 6, right: 800 }), { routes: {}, labels: {}, crossings: 0 });
+});
+
+test("流程图连线组件：折线按分组框位置平移；拖动中的节点线头线尾跟住锚点；没有排版结果时退回直线", () => {
+  const { wbFlowEdgeTypes, wbFlowRoutePath } = api();
+  const Edge = wbFlowEdgeTypes({ BaseEdge: function BaseEdge() { return null; } }).whaleFlowOrtho;
+  const base = { id: "e", sourceX: 1100, sourceY: 1050, targetX: 1300, targetY: 1120, label: "是",
+    data: { route: [[100, 50], [100, 80], [300, 80], [300, 120]], labelAt: [200, 80], origin: [1000, 1000] } };
+  const still = Edge(base).props;
+  assert.equal(still.path, wbFlowRoutePath([[1100, 1050], [1100, 1080], [1300, 1080], [1300, 1120]], 8), "分组框在 (1000, 1000)：折线整体平移");
+  assert.deepEqual([still.labelX, still.labelY], [1200, 1080]);
+  assert.equal(still.label, "是");
+  const dragged = Edge({ ...base, targetX: 1340, targetY: 1140 }).props;
+  assert.equal(dragged.path, wbFlowRoutePath([[1100, 1050], [1100, 1080], [1300, 1080], [1340, 1080], [1340, 1140]], 8), "目标节点被拖走：线尾补一段直角跟过去");
+  const bare = Edge({ id: "x", sourceX: 0, sourceY: 0, targetX: 10, targetY: 10, data: {} }).props;
+  assert.equal(bare.path, "M0 0L10 10");
+});
+
 test("历史沟通统一按里程碑呈现，兼容带标签的边、断开的步骤和已保存的位置", () => {
   const { wbFlowLayout } = api();
   const nodes = [
