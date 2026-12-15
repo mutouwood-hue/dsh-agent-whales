@@ -86,3 +86,8 @@
 `dsh-base` / `dsh-web-app` bundle 挂载，版权归 DeepSeek，MIT License，**随 DSH 运行时分发，不随本包分发**。
 （2026-11-17 之前的版本曾按名字插入 `@deepseek-ai/dsh-experimental-*` 三个包，已随宿主迁移移除。）
 
+## P1–P3 吸收能力的设计参考
+
+- Git worktree / exact-tip review / merge gate 的设计参考了 `lxiol-star/deepseek-harness-plugins` 中的 `dsh-kimi-tower`（MIT）及其上游 Kimi Code tower 协议；本仓库的 `lib/git-worktree.js`、`lib/integration.js` 为独立实现，没有复制 `.tower` 文件协议或运行时代码。
+- Source / Policy / Executor 的分层思路参考了同仓库的 `dsh-superagent`（MIT）；本仓库的 `lib/sources/`、`lib/executor.js` 为独立实现，外部事件只产生候选，不自动建任务。
+

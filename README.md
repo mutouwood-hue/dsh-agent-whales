@@ -1012,11 +1012,12 @@ E2E 默认自动匹配驱动。网页验收查找有 shell、宿主已安装 Tab
 
 ### worker preset（执行器专用）
 
-`presets/dsh-agent-whales-worker/` 随包分发；插件 `apply` 时把它复制到
-`~/.dsh/.agent-presets/dsh-agent-whales-worker/`（**已存在则整目录跳过，绝不覆盖用户改过的版本**；
-源文件不齐时不建目标目录，避免半安装）。 composition 逐行与官方 `standard` 母本比对：
-保留 13 行全等，删掉 `tool-ask-user` / `present` / plan-mode / goal ×2 / delegation 全组 / `tool-web`，
-**无新增行**。`name` / `description` 写明「执行器专用，不供手动选择」；用户手动会话仍用 `standard`。
+新执行 Session 使用 `presets/dsh-agent-whales-worker-v2/`；插件 `apply` 时把它复制到
+`~/.dsh/.agent-presets/dsh-agent-whales-worker-v2/`（**已存在则整目录跳过，绝不覆盖用户改过的版本**；
+源文件不齐时不建目标目录，避免半安装）。v2 在 v1 基础上增加了显式 5 秒 shell / job 超时：
+前台命令与 `job_output` 等待最多 5 秒，超时后转后台，避免执行器长时间占住一轮。
+旧的 `dsh-agent-whales-worker` preset 仍随包保留，已经被历史会话引用的名字不会失效；新提案应使用 v2。
+`name` / `description` 写明「执行器专用，不供手动选择」；用户手动会话仍用 `standard`。
 
 > 为什么不像 PRD 字面写的那样「落 `cordis.patch.yml`」：patch 是往**宿主组合**插行，
 > 进程全局、对每个 agent 生效；而 preset 必须是可按名字选择、挂在 agent plane 独立 realm 的组合，
@@ -1412,7 +1413,11 @@ node _scratch/preview.mjs
 | `lib/index.js` | 宿主半边：注册「团队协作」策略段落、**ultra 模式（强制加载 deep-effort 执行契约：`systemPrompt` 段 + `POST /api/ultra` 开关 + `ultra.json` 持久化）**、MCP 约束层（`mcpLinks` 表 + 全局 `tools.guard()` 只拦 `mcp__` 工具）（官方 `team:policy` 在时让位；`spawn_teammate` 不可见时不输出）、五个 `whales_visit_*` 串门工具（可运行时开关，其中 `whales_visit_trace` 走 `sessionQuery` 读回合轨迹）、随包协议 skill provider（`skills/` → `ctx.skills`，rank 600 可被项目副本覆盖）；监听 `tools/execute` / `tools/result` 记「当前工具」，用 `GET /agent-whales/api/activity` 提供给浏览器半边，`POST /agent-whales/api/visit-tools` 接受开关。服务缺失一律静默降级 |
 | `lib/client.js` | 浏览器半边：设置 store、计数逻辑（纯函数）、家族树、图层、设置页、状态表情状态机、素材 loader（**不含图片数据**，运行期从宿主路由按皮肤拉）；**M6 项目工作台**（十屏 + 节点画布 + 设计 token，纯逻辑可离线测）；快照 ZIP 打包与下载（CRC-32 / store ZIP / 自解释 README） |
 | `cordis.patch.yml` | 默认层（**唯一真相**）：插入 `agent-whales` + 团队服务/工具/面板三行，并 `disabled` 掉旧 subagent 四行 |
-| `presets/dsh-agent-whales-worker/` | 执行器 preset（随包分发，`apply` 时装到用户 preset 根；执行 Session 专用，不供手动选择） |
+| `presets/dsh-agent-whales-worker/`、`presets/dsh-agent-whales-worker-v2/` | 执行器 preset（v1 兼容旧会话；v2 增加显式 5 秒 shell / job 超时，供新执行 Session 使用） |
+| `lib/git-worktree.js`、`lib/integration.js`、`lib/integration-host.js` | 任务级 Git worktree 生命周期、exact-tip review / merge gate、CAS 与权限适配 |
+| `lib/sources/`、`lib/source-host.js` | GitHub / 工作区 / MSP / 飞书只读 Source、去重游标、健康度与候选事件 |
+| `lib/executor.js`、`lib/executor-host.js`、`lib/progress.js` | per-task worker Session、并发槽、幂等重试、心跳与进度 |
+| `lib/experiences.js`、`lib/experience-host.js` | 项目级经验库与权限适配 |
 | `skills/whales-project-playbook/SKILL.md` | 随包协议 skill：模型按需加载的项目协作手册（派活 / 盯进度 / 简报 / 画布 / 串门 / 台账与边界），经 `ctx.skills.registerProvider` 注册，rank 600——项目内放同名副本（rank 200）即可覆盖 |
 | `skills/deep-effort/SKILL.md` | 随包执行契约 skill（49 行）：效果优先于成本，四条硬要求（先取证 / 必须自验 / 不确定就多查 / 交付前自检边界）。**ultra 模式打开时由宿主读它、注册成系统提示段强制加载**（顺序 610）；关掉时交空段。frontmatter 的 `name` 必须是 `deep-effort`（掉包防护） |
 | `assets/*.webp` | 28 张精灵图（**随包分发**，运行期由宿主路由按皮肤提供；另 2 张 Martty 像素小人的 PNG 源在 `assets/pet/`） |
@@ -1681,7 +1686,7 @@ MCP 约束的写入口在「设置 › 高级」（见 R5a）；Agent 卡上仍�
 
 设计方案见 [`docs/plans/组件工坊与代码原型-设计方案.md`](docs/plans/组件工坊与代码原型-设计方案.md)，P0 实测证据见 [`docs/plans/组件工坊-P0证据.json`](docs/plans/组件工坊-P0证据.json)。
 
-**两个新工具（工具数 12 → 14）**：
+**两个新工具（当时 12 → 14；后续任务与吸收工具加入后当前 19）**：
 
 | 工具 | 干什么 |
 |---|---|
@@ -1706,3 +1711,34 @@ normalize 吃掉新字段 等）。
 
 **没验 / 已知缺口**：真模型是否会用这两个工具只有单测（隔离实例没配模型）；
 补充 CSS 只做了「提示」没做「生成」；`new Function` 能绕过「只能 import」的约定（沙箱隔离仍在，不构成越权）。
+
+## 任务执行工具与完成语义（2026-11-25）
+
+- 新增 `whales_task_read`：主会话可读全项目任务，worker 只读自己负责的任务；返回描述、验收产出、写入范围、依赖、落点与当前 report。
+- 新增 `whales_task_report`：执行者用当前会话身份上报 `done` / `draft` / `handed_back` / `human_action`，支持 CAS、artifacts 与可选 `commitTip`。`handed_back` / `human_action` 仍只能由人关闭。
+- 统一完成判定：`report.status=done` 或旧数据 `status=completed` 都算前置完成；`reopen` 会清掉旧 report，避免依赖一直被误判为已解锁。
+- 提案确认现在保留每个任务的 `expectedOutput`、`writeScopes`、`worktree`、`execRoot`；任务没写 `writeScopes` 时继承提案级声明。
+- 新执行会话使用 `dsh-agent-whales-worker-v2`，显式限制前台 shell 与 job 等待为 5 秒；v1 仅保留给历史会话兼容。
+
+## P1–P3：Git 集成、外部 Source 与执行器生命周期
+
+工具数从 16 增至 19：新增 `whales_task_integrate`、`whales_source_read`、`whales_experience`。
+
+### Git 集成门禁
+
+- 任务新增 `kind=build|survey|artifact`、`integration`、`reviews[]`、`acceptance` 字段；旧任务缺省按 build 处理。
+- `whales_task_integrate` 支持 `prepare/status/review/merge/rebase/teardown`：真实 Git worktree、exact-tip review、scope glob、dirty/live-agent 保护、冲突回滚。
+- build 必须由非 owner 的 reviewer 提交 exact-tip `clean + merge`；artifact 必须由人在项目 UI 验收，agent 不能自验；survey 必须零 diff。
+- merge/rebase/teardown 只有项目主会话可执行；所有 Git 命令走 `execFile` 参数数组，不自动提交 base。
+
+### 外部 Source
+
+- 新增 GitHub、工作区、MSP、飞书四个只读连接器，统一 Source runtime 具备去重、游标、健康度与凭据脱敏。
+- 外部事件只产生 `source.candidate`，写入现有事件台账并进入活动区；**不会自动建任务**，仍须主会话提案 + 人确认。
+- Source 配置走 `设置 → 高级` 或 `PUT /projects/:id/sources`；凭据只从环境变量或 DSH settings 读取，不写 `projects.json`。
+
+### Executor 与经验库
+
+- `executionMode=isolated` 的任务会创建独立 worker Session，具备硬并发槽、幂等 requestId、指数退避、心跳超时、停止/恢复和后台清理。
+- 任务进度统一归一为 `task.progress`，执行状态落在 `task.execution`。
+- `whales_experience` 提供项目级经验库：`list/read/create/update/disable`，普通成员只能读写自己创建或最近更新的记录。

@@ -52,6 +52,7 @@ import "./office.test.mjs";
 // show_view 卡片 + 侧聊（2026-11-18）：宿主逻辑 / 视图 chunk（真 React）/ 真 HTTP 端到端。
 import "./view-host.test.mjs";
 import "./view-chunk.test.mjs";
+import "./document-preview.test.mjs";
 import "./view-e2e.test.mjs";
 // 需求主线 P0（2026-11-19）：需求实体的纯逻辑层——清洗 / 阶段推导 / 「未归类」迁移。
 import "./requirements.test.mjs";
@@ -88,6 +89,17 @@ import "./design-transfer.test.mjs";
 import "./design-edit.test.mjs";
 import "./design-build-sync.test.mjs";
 import "./design-chunk-runnable.test.mjs";
+// P1–P3：Git 集成、Source、Executor、经验库。
+import "./git-worktree.test.mjs";
+import "./integration.test.mjs";
+import "./experiences.test.mjs";
+import "./executor.test.mjs";
+import "./progress.test.mjs";
+import "./sources/core.test.mjs";
+import "./sources/workspace.test.mjs";
+import "./sources/connectors.test.mjs";
+import "./absorption-host.test.mjs";
+import "./absorption-ui.test.mjs";
 import "./design-render.test.mjs";
 import "./proactive.test.mjs";
 import "./ui-controls.test.mjs";

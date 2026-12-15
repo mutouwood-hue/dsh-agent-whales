@@ -140,8 +140,11 @@ function taskTable(overrides = {}) {
 }
 
 test("任务行：ready / 阻塞原因 / 落点 / report 全部派生", () => {
-  const { wbTaskRowView } = testApi();
+  const { wbTaskDone, wbTaskRowView } = testApi();
   const table = taskTable();
+  assert.equal(wbTaskDone(table.t1), false);
+  assert.equal(wbTaskDone({ status: "completed" }), true, "旧数据 status=completed 仍算完成");
+  assert.equal(wbTaskDone({ status: "pending", report: { status: "done" } }), true, "report done 也算完成");
   assert.equal(wbTaskRowView(table.t1, table).ready, true, "无依赖的待处理 = 可认领");
   assert.equal(wbTaskRowView(table.t2, table).ready, false, "前置未完成不能认领");
   assert.equal(wbTaskRowView(table.t2, table).blockedReason, "wait");
@@ -159,6 +162,70 @@ test("任务行：ready / 阻塞原因 / 落点 / report 全部派生", () => {
   assert.equal(reopened.report.summary, "超范围");
   assert.equal(wbTaskRowView({ taskId: "x" }, {}).status, "pending", "空任务不能炸");
   assert.equal(wbTaskRowView({ taskId: "x", report: null }, {}).report, null);
+});
+
+test("任务行：report done 的前置会解锁依赖，行本身带 done 标记", () => {
+  const { wbTaskRowView } = testApi();
+  const table = taskTable({
+    t1: { taskId: "t1", projectId: "p1", subject: "已报完工", status: "pending", blockedBy: [], revision: 2, ownerSessionId: "s1", report: { status: "done", summary: "完成", rev: 2, at: 1, bySessionId: "s1" } }
+  });
+  assert.equal(wbTaskRowView(table.t1, table).done, true);
+  assert.equal(wbTaskRowView(table.t2, table).ready, true, "report done 后依赖应解锁");
+  assert.equal(wbTaskRowView(table.t2, table).blockedReason, undefined);
+});
+
+test("任务表：report done 后显示重开，不再显示派发/取消指派", async () => {
+  const { shim, mount } = createMount();
+  const task = { taskId: "t-done", subject: "已报完工", status: "pending", ownerSessionId: "s1", revision: 2, report: { status: "done", summary: "完成", rev: 2, at: 1, bySessionId: "s1" } };
+  const loaded = loadPlugin({
+    react: shim,
+    fetch: (url) => {
+      const target = String(url).replace("/agent-whales/api", "");
+      const ok = (data) => ({ code: 200, msg: "success", data });
+      if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: [task] });
+      if (target === "/projects/p1") return ok({ project: { projectId: "p1", name: "画布", mainSessionId: "main", members: [{ sessionId: "s1" }], links: [], brief: { goal: "g" } } });
+      if (target === "/sessions") return ok({ source: "host", sessions: [{ sessionId: "s1", title: "甲", running: true }] });
+      if (target === "/activity") return ok({ at: Date.now(), active: {} });
+      if (target.startsWith("/inbox")) return ok({ groups: [] });
+      if (target.startsWith("/handoffs")) return ok({ entries: [] });
+      if (target.startsWith("/events")) return ok({ events: [], stats: {}, health: [] });
+      return ok({});
+    }
+  });
+  const api = loaded.plugin.__test;
+  const t = (key, vars) => {
+    const raw = api.WB_TEXT.zh[key];
+    if (raw === undefined) return key;
+    if (!vars) return raw;
+    return raw.replace(/\{(\w+)\}/g, (all, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : all));
+  };
+  const view = mount(api.WbTasksPage, { t, projectId: "p1" });
+  await new Promise((resolve) => setImmediate(resolve));
+  view.rerender();
+  await new Promise((resolve) => setImmediate(resolve));
+  const textOf = (node) => {
+    const text = [];
+    const collect = (current) => {
+      if (current === null || current === undefined || typeof current === "boolean") return;
+      if (Array.isArray(current)) { current.forEach(collect); return; }
+      if (typeof current === "string" || typeof current === "number") { text.push(String(current)); return; }
+      collect(current.props ? current.props.children : undefined);
+    };
+    collect(node);
+    return text.join(" ");
+  };
+  const joined = textOf(view.tree);
+  assert.match(joined, /重开/, "report done 的任务必须出现重开按钮");
+  assert.doesNotMatch(joined, /派发|取消指派/, "report done 的任务不能再派发或取消指派");
+  let pendingButton;
+  walk(view.tree, (node) => {
+    if (node && node.type === "button" && /待办/.test(textOf(node))) pendingButton = node;
+  });
+  assert.ok(pendingButton, "待办筛选按钮必须存在");
+  pendingButton.props.onClick();
+  view.rerender();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.doesNotMatch(textOf(view.tree), /已报完工/, "待办筛选不能把 report done 的任务列出来");
 });
 
 test("report 人机边界：worker 只能写 done/draft 或发起退回；关闭只能人做", () => {
@@ -747,6 +814,16 @@ test("节点检视：Agent 节点给出在线状态、它的任务与已完工�
   assert.equal(data.tasks[0].blockedReason, null, "没阻塞就不能编一个");
 });
 
+test("节点检视：report done 的任务也算完工，不留在在干什么列表", () => {
+  const { wbNodeInspector } = testApi();
+  const data = wbNodeInspector(
+    { kind: "agent", sessionId: "s-agent", title: "小张" },
+    { tasks: [{ taskId: "t-done", subject: "已报完工", ownerSessionId: "s-agent", status: "pending", report: { status: "done", summary: "完成", rev: 1 } }], sessions: [{ sessionId: "s-agent", title: "小张", running: true }] }
+  );
+  assert.equal(data.tasks.length, 0);
+  assert.equal(data.doneCount, 1);
+});
+
 test("节点检视：Agent 离线且没任务时明说，不留空", () => {
   const { wbNodeInspector } = testApi();
   const data = wbNodeInspector(
@@ -1178,14 +1255,15 @@ test("wbAgentSteps：六步派生——提案来源全 done、手动创建前三
 
 test("wbGrowthLabel：可读名报 done/total（纯图形必须有文字复述）", () => {
   const { wbAgentSteps, wbGrowthLabel, WB_TEXT } = testApi();
-  const steps = wbAgentSteps({ sourceProposal: { proposalId: "p" }, ownerSessionId: "s1", status: "in_progress", report: { status: "done" } });
+  const steps = wbAgentSteps({ sourceProposal: { proposalId: "p" }, ownerSessionId: "s1", status: "in_progress", report: { status: "draft" } });
   const t = (key, vars) => {
     const raw = WB_TEXT.zh[key];
     if (raw === undefined) return key;
     if (!vars) return raw;
     return raw.replace(/\{(\w+)\}/g, (all, name) => (Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : all));
   };
-  assert.equal(wbGrowthLabel(steps, t), "任务进度：共 6 步，已完成 5 步", "worker 步在跑 = active，不算 done");
+  assert.equal(wbGrowthLabel(steps, t), "任务进度：共 6 步，已完成 4 步", "worker 在跑且 report 仍是 draft：两步都未完成");
+  assert.equal(wbGrowthLabel(wbAgentSteps({ sourceProposal: { proposalId: "p" }, ownerSessionId: "s1", status: "in_progress", report: { status: "done" } }), t), "任务进度：共 6 步，已完成 6 步", "report done 后 worker 与 report 两步都算完成");
   // 手动创建且没报告：前三步 skipped，ticket + worker 两步 done，report pending → done = 2
   assert.equal(wbGrowthLabel(wbAgentSteps({ ownerSessionId: "s1", status: "completed" }), t), "任务进度：共 6 步，已完成 2 步");
   // 完全空的任务：manual 前三步 skipped + ticket done，其余 pending → done = 1

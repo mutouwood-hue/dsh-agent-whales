@@ -207,9 +207,18 @@ test("whales_visual 从会话工作区读图，拒绝越界文件、符号链接
 	await assert.rejects(invoke("actual.png", "session-out"), /40703/);
 	const outside = join(h.dir, "other.png");
 	writeFileSync(outside, PNG);
-	symlinkSync(outside, join(h.workspace, "linked.png"));
+	// Windows 未开启 Developer Mode 时普通进程不能创建符号链接；其余越界与伪图校验照常跑。
+	let linked = false;
+	try {
+		symlinkSync(outside, join(h.workspace, "linked.png"));
+		linked = true;
+	} catch (error) {
+		if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+	}
 	writeFileSync(join(h.workspace, "fake.png"), "text");
-	for (const file of [outside, "../other.png", "linked.png", "fake.png", "https://example.invalid/a.png"]) {
+	const rejected = [outside, "../other.png", "fake.png", "https://example.invalid/a.png"];
+	if (linked) rejected.push("linked.png");
+	for (const file of rejected) {
 		await assert.rejects(invoke(file), undefined, file);
 	}
 	assert.equal(h.images.length, 0);

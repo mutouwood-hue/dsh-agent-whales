@@ -247,7 +247,14 @@ test("画布文档预览核对会话引用，只读取工作区内的 UTF-8 文�
 		writeFileSync(join(dir, "details.txt"), "纯文本");
 		writeFileSync(join(dir, "big.md"), Buffer.alloc(256 * 1024 + 1, "a"));
 		writeFileSync(join(outside, "external.md"), "outside data");
-		symlinkSync(join(outside, "external.md"), join(dir, "escape.md"), "file");
+		// Windows 未开启 Developer Mode 时普通进程不能创建文件符号链接；其余断言照常跑。
+		let escapeReady = false;
+		try {
+			symlinkSync(join(outside, "external.md"), join(dir, "escape.md"), "file");
+			escapeReady = true;
+		} catch (error) {
+			if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+		}
 		const path = (key, sessionId = "session-a") => "/projects/" + projectId + "/references/preview?key=" + encodeURIComponent(key) + "&sessionId=" + sessionId;
 		const preview = (key, sessionId) => app.call("GET", path(key, sessionId), undefined, token).then((response) => response.body);
 		assert.equal((await app.call("GET", path("rules.md"))).status, 403);
@@ -255,7 +262,7 @@ test("画布文档预览核对会话引用，只读取工作区内的 UTF-8 文�
 		assert.deepEqual((await preview("details.txt")).data, { format: "text", content: "纯文本" });
 		assert.equal((await preview("rules.md", "session-b")).code, 40401);
 		assert.equal((await preview("unreferenced.md")).code, 40401);
-		assert.match((await preview("escape.md")).msg, /工作区/);
+		if (escapeReady) assert.match((await preview("escape.md")).msg, /工作区/);
 		assert.match((await preview("big.md")).msg, /256 KB/);
 	} finally { rmSync(outside, { recursive: true, force: true }); }
 }, [{ type: "tool/call", seq: 1, data: { name: "read_file", arguments: { paths: ["rules.md", "details.txt", "escape.md", "big.md"] } } }]));
@@ -331,7 +338,14 @@ test("画布从现有会话日志补齐已落盘的文档交付，包括脚本�
 			for (const path of [doc, "方案.pdf", "旧文件.docx", "提到但未交付.docx", "output/团队 报告.pdf"]) writeFileSync(join(dir, path), "fixture");
 			const outsideFile = join(outside, "private.docx");
 			writeFileSync(outsideFile, "outside");
-			symlinkSync(outsideFile, join(dir, "外部.docx"), "file");
+			// Windows 未开启 Developer Mode 时普通进程不能创建文件符号链接；其余断言照常跑。
+			let escapeReady = false;
+			try {
+				symlinkSync(outsideFile, join(dir, "外部.docx"), "file");
+				escapeReady = true;
+			} catch (error) {
+				if (error.code !== "EPERM" && error.code !== "EACCES") throw error;
+			}
 			const { body } = await app.call("GET", "/projects/" + projectId + "/references");
 			assert.equal(body.code, 200, JSON.stringify(body));
 			assert.deepEqual(body.data.files.map((file) => file.path.split("/").at(-1)).sort(), [doc, "团队 报告.pdf", "方案.pdf"].sort());
@@ -346,9 +360,11 @@ test("画布从现有会话日志补齐已落盘的文档交付，包括脚本�
 			assert.equal(response.headers.get("content-disposition"), "attachment; filename*=UTF-8''" + encodeURIComponent(doc));
 			assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 			assert.equal(await response.text(), "fixture");
-			rmSync(join(dir, doc));
-			symlinkSync(outsideFile, join(dir, doc), "file");
-			assert.match((await app.call("GET", download(output.key), undefined, token)).body.msg, /工作区/);
+			if (escapeReady) {
+				rmSync(join(dir, doc));
+				symlinkSync(outsideFile, join(dir, doc), "file");
+				assert.match((await app.call("GET", download(output.key), undefined, token)).body.msg, /工作区/);
+			}
 			assert.equal((await app.call("GET", download("提到但未交付.docx"), undefined, token)).body.code, 40401);
 		} finally { rmSync(outside, { recursive: true, force: true }); }
 	}, events);
