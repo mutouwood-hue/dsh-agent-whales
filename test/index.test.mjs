@@ -2337,7 +2337,11 @@ describe("M6 GET /agent-whales/api/sessions（会话目录）", () => {
     emit(member + " " + foreign, human);
     await h.tools.whales_brief_read.execute({ sessionId: foreign }, exec("session-a"));
     assert.deepEqual((await h.call("GET", projectPath)).body.data.project, before);
+    const talks = async id => (await h.call("GET", "/agent-whales/api/team-talk?projectId=" + id)).body.data.entries;
+    assert.equal((await talks(destination)).length, delivered.length);
+    assert.deepEqual(await talks(source.projectId), []);
     await h.call("DELETE", projectPath + "/conversation-references", { sessionId: foreign });
+    assert.ok((await talks(destination)).every(row => row.to !== foreign && row.from !== foreign));
     await assert.rejects(() => send(foreign, "session-a"), /40704/);
     await assert.rejects(() => send(member, foreign), /40704/);
     await assert.rejects(() => send(foreign, member), /40704/);
@@ -5508,4 +5512,36 @@ test("画布背景：跨项目只读引用自动整理、主对话按需读取�
   await h.call("DELETE",path+"/conversation-references",ref);
   assert.deepEqual(await read(),[]);
   await assert.rejects(brief,/40703/);
+});
+
+test("团队交流只展示真实互发和带关联 ID 的回复，区分超时、失败及人的插话", async () => {
+  const events = [];
+  const receiver = { id: "session-b", session: { id: "session-b", events },
+    steer(msg) {
+      if (msg.content[0].text === "失败") throw new Error("offline");
+      events.push({ type:"user/message", seq:events.length+1, data:msg });
+      events.push({ type:"assistant/message", seq:events.length+1, data:{message:{content:[{type:"text",text:"处理结果"}]}} });
+    }, followup() {} };
+  const h = m6Harness({agents:{get:id => id === receiver.id ? receiver : {id,session:{id}},list:()=>[]}});
+  const projectId = await createProject(h);
+  await h.call("POST", "/agent-whales/api/projects/"+projectId+"/members", {sessionId:receiver.id});
+  const url = "/agent-whales/api/team-talk?projectId="+projectId;
+  const send = (message,mode) => h.tools.whales_visit_send.execute({sessionId:receiver.id,message,mode,waitForReply:true,timeoutMs:5},{agent:{id:"session-a"}});
+  await send("原文甲","steer");
+  await send("原文乙","queue");
+  await assert.rejects(send("失败","steer"), /offline/);
+  const user = await h.call("POST","/agent-whales/api/send",{projectId,viaCard:"team-talk",sessionId:receiver.id,peer:"session-a",text:"我来决定"});
+  assert.equal(user.status,200);
+  assert.equal((await h.raw("GET",url,{})).status,403);
+  const rows = (await h.call("GET",url)).body.data.entries;
+  assert.deepEqual(rows.map(x=>x.status),["replied","replied","timeout","failed","accepted"]);
+  assert.equal(rows[1].replyTo,rows[0].messageId);
+  assert.equal(rows[1].text,"处理结果");
+  assert.equal(rows[4].from,"user");
+  assert.ok(!(await h.call("GET","/agent-whales/api/handoffs")).text.includes("原文甲"));
+  const file = join(h.dir,"projects.json");
+  const data = JSON.parse(readFileSync(file,"utf8"));
+  data.projects[projectId].links = [];
+  writeFileSync(file,JSON.stringify(data));
+  assert.deepEqual((await h.call("GET",url)).body.data.entries,[]);
 });

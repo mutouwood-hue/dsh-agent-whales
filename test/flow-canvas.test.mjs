@@ -682,3 +682,24 @@ test("关联对话在主卡上方分支排布，按实际互发、只读和父�
   const moved = wbCanvasNodes(project, [], directory, [], { positionOf: id => id === ref("a") ? { x: 1000, y: -500 } : undefined });
   assert.ok(moved.find(n => n.id === first.id).y + first.h < -500, "follow saved parent position");
 });
+
+test("团队交流按关联双方计数，反向回复反向飞行，失败及人工插话不模拟 Agent 投递", () => {
+  const { wbTalkEdges } = api();
+  const nodes = [{id:"a",sessionId:"a"}, {id:"ref:b",refId:"b"}];
+  const relay = {source:"a",target:"ref:b",data:{kind:"relay",pick:"a|ref:b"}};
+  const dependency = {...relay,data:{kind:"dependency"}};
+  const rows = [
+    {messageId:"1",from:"b",to:"a",status:"replied"},
+    {messageId:"2",from:"a",to:"b",status:"failed"},
+    {messageId:"3",from:"user",peer:"b",to:"a"},
+    {messageId:"4",from:"user",to:"a"},
+    {messageId:"5",from:"b",to:"c"}
+  ];
+  const lib = {BaseEdge(){},getBezierPath(){}};
+  const [edge, other] = wbTalkEdges([relay,dependency],nodes,{rows,live:rows.filter(r=>r.from!=="user")},lib);
+  assert.equal(edge.data.count,3);
+  assert.equal(edge.data.pick,relay.data.pick);
+  assert.deepEqual(edge.data.flights,[{messageId:"1",reverse:true}]);
+  assert.equal(other,dependency);
+  assert.deepEqual(wbTalkEdges([relay],nodes,{rows,live:[]},lib)[0].data.flights,[]);
+});
