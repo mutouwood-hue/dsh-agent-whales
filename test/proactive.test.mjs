@@ -540,7 +540,7 @@ test("the DSH conversation dock starts analysis when a historical session opens 
 
 		const running = mount(dock, { sessionId: "session-running" });
 		await running.settle();
-		assert.doesNotMatch(JSON.stringify(running.tree), /data-whales-proactive|会话草稿/);
+		assert.equal(running.tree, null, "后台联动不渲染聊天框外的目标条");
 		assert.equal(opened.length, 1);
 		mount(dock, { sessionId: "session-history" });
 		const reopened = mount(dock, { sessionId: "session-running" });

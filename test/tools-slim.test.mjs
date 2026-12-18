@@ -4,6 +4,8 @@
 //   · 新增 whales_requirement（读 / 建 / 改需求；不能确认设计、设负责人、标可接受）
 // 组件工坊 P1：12 → 14，新增 whales_design_write / whales_design_read（写 / 读项目内组件与画板）。
 import test from "node:test";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from "node:fs";
@@ -414,6 +416,98 @@ test("whales_task_read / report：worker 只能读写自己的任务，主会话
       expectedRevision: asked.task.revision,
       status: "done"
     }, as("session-b")), /\[40708\]/);
+  });
+});
+
+test("旧任务由主对话原子认领，连续进度可跨版本完工，重复回报不增版", async () => {
+  await withApp({}, async ({ app, token, projectId, as }) => {
+    const { taskId, revision } = (await app.call("POST", "/tasks", { projectId, subject: "旧版未分配" }, token)).body.data.task;
+    const report = (status, percent, id = "session-a") => app.tools.whales_task_report.execute({
+      taskId, expectedRevision: revision, status, percent, summary: "实施结果"
+    }, as(id));
+    await assert.rejects(report("done", undefined, "session-b"), /40708/);
+    await assert.rejects(report("draft", 200), /40000/);
+    const before = await app.tools.whales_task_read.execute({ action: "get", taskId }, as("session-a"));
+    assert.equal(before.task.ownerSessionId, null);
+    const first = await report("draft", 30);
+    assert.equal(first.claimed, true);
+    assert.equal(first.task.ownerSessionId, "session-a");
+    assert.equal(first.task.revision, revision + 1);
+    assert.equal((await report("draft", 75)).rebasedFrom, revision);
+    const [done, duplicate] = await Promise.all([report("done"), report("done")]);
+    assert.equal(done.task.status, "completed");
+    assert.equal(duplicate.alreadyReported, true);
+    assert.equal(duplicate.task.revision, revision + 3);
+    await assert.rejects(report("draft", 90), /40902/);
+    await app.call("POST", `/tasks/${taskId}/commands`, { projectId, action: "reopen", expectedRevision: done.task.revision, requestId: "reopen-sync" }, token);
+    await assert.rejects(report("done"), /40902/);
+  });
+});
+
+test("无法匹配的负责人回到主对话，真实改派不会被过期回报覆盖", async () => {
+  await withApp({}, async ({ app, token, projectId, as }) => {
+    const result = await app.tools.whales_propose_tasks.execute({
+      items: [{ key: "api", title: "订单", suggestedOwner: "not-a-member" }]
+    }, as("session-a"));
+    const [task] = result.created;
+    assert.equal(task.ownerSessionId, "session-a");
+    assert.match(task.ownerNote, /未匹配/);
+    await app.call("POST", `/tasks/${task.taskId}/commands`, { projectId, action: "assign", owner: "session-b", expectedRevision: task.revision, requestId: "transfer-sync" }, token);
+    await assert.rejects(app.tools.whales_task_report.execute({ taskId: task.taskId, expectedRevision: task.revision, status: "done" }, as("session-a")), /40708.*session-b/);
+  });
+});
+
+test("临时写入失败自动补报，期间不提前显示完工", async t => {
+  await withApp({}, async ({ app, token, projectId, dir, as }) => {
+    const { taskId, revision } = (await app.call("POST", "/tasks", { projectId, subject: "模拟文件占用" }, token)).body.data.task;
+    const rename = fs.renameSync;
+    let faults = 0;
+    const mock = t.mock.method(fs, "renameSync", (from, to) => {
+      if (to === join(dir, "projects.json") && faults++ === 0) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return rename(from, to);
+    });
+    syncBuiltinESMExports();
+    try {
+      const result = await app.tools.whales_task_report.execute({ taskId, expectedRevision: revision, status: "done", summary: "已验证" }, as("session-a"));
+      assert.equal(result.pending, true);
+      const read = async () => (await app.tools.whales_task_read.execute({ action: "get", taskId }, as("session-a"))).task;
+      assert.equal((await read()).ownerSessionId, null);
+      for (let i = 0; i < 40 && (await read()).status !== "completed"; i++) await new Promise(resolve => setTimeout(resolve, 50));
+      const saved = await read();
+      assert.equal(saved.status, "completed");
+      assert.equal(saved.ownerSessionId, "session-a");
+      assert.equal(saved.revision, revision + 1);
+    } finally { mock.mock.restore(); syncBuiltinESMExports(); }
+  });
+});
+
+test("旧任务短暂读锁不会永久只读，集成前补报且不伪造合并成功", async t => {
+  await withApp({}, async ({ app, token, projectId, dir, as }) => {
+    const { taskId, revision } = (await app.call("POST", "/tasks", { projectId, subject: "短暂读锁" }, token)).body.data.task;
+    const read = fs.readFileSync;
+    let busy = true;
+    const mock = t.mock.method(fs, "readFileSync", (file, ...args) => {
+      if (busy && file === join(dir, "projects.json")) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return read(file, ...args);
+    });
+    const main = as("session-a");
+    await app.tools.whales_task_read.execute({ action: "get", taskId }, main);
+    syncBuiltinESMExports();
+    try {
+      const input = { taskId, expectedRevision: revision };
+      const reported = await app.tools.whales_task_report.execute({ ...input, status: "done", summary: "完成" }, main);
+      assert.equal(reported.pending, true);
+      const merge = () => app.tools.whales_task_integrate.execute({ ...input, action: "merge" }, main);
+      assert.equal((await merge()).reason, "report-pending");
+      busy = false;
+      const result = await merge();
+      assert.equal(result.ok, false, "没有真实工作树，不得合并");
+      assert.notEqual(result.reason, "report-pending");
+      const { task } = await app.tools.whales_task_read.execute({ action: "get", taskId }, main);
+      assert.equal(task.status, "completed");
+      assert.equal(task.revision, revision + 1);
+      assert.equal(task.ownerSessionId, "session-a");
+    } finally { mock.mock.restore(); syncBuiltinESMExports(); }
   });
 });
 

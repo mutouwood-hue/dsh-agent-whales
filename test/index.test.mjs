@@ -2254,7 +2254,7 @@ describe("M6 GET /agent-whales/api/inbox（需要我处理）", () => {
     }, { agent: { id: "session-a" } });
     const confirmLocked = await h.call("POST", `/agent-whales/api/proposals/${locked.proposalId}/confirm`, { leadSessionId: "session-a", version: locked.version, requestId: "inbox-confirm" });
     assert.equal(confirmLocked.body.code, 200, JSON.stringify(confirmLocked.body));
-    const pending = await h.tools.whales_propose_tasks.execute({
+    const pending = await h.tools.whales_propose_tasks.execute({ reviewOnly: true,
       leadSessionId: "session-a", projectId, items: [{ key: "T2", title: "提案二" }]
     }, { agent: { id: "session-a" } });
     assert.notEqual(pending.proposalId, locked.proposalId, "已确认后必须开新提案");
@@ -3232,7 +3232,7 @@ function writeHandoffsFile(h, entries) {
 
 /** 提案提交 + 确认，返回 { proposalId, taskId }（sourceProposal 任务的唯一正规来路）。 */
 async function proposeAndConfirm(h, projectId, requestId) {
-  const proposal = await h.tools.whales_propose_tasks.execute({
+  const proposal = await h.tools.whales_propose_tasks.execute({ reviewOnly: true,
     leadSessionId: "session-a", projectId, items: [{ key: "T1", title: "修 F-002", description: "逐字描述内容" }]
   }, { agent: { id: "session-a" } });
   const confirmed = await h.call("POST", `/agent-whales/api/proposals/${proposal.proposalId}/confirm`, {
@@ -3930,7 +3930,7 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
     });
     host.setEventsStorePathForTests(join(h.dir, "events.json"));
     const projectId = await createProject(h);
-    const proposal = await h.tools.whales_propose_tasks.execute({
+    const proposal = await h.tools.whales_propose_tasks.execute({ reviewOnly: true,
       projectId,
       conversations: [{ key: "be", title: "后端", duty: "写导入导出接口", agentPreset: "dsh-agent-whales-worker-v2" }, { key: "fe", title: "前端" }],
       links: [{ a: "be", b: "fe" }],
@@ -3986,7 +3986,7 @@ describe("v2.2 波次 2：组建方案（提案带对话与关联）", () => {
     });
     host.setEventsStorePathForTests(join(h.dir, "events.json"));
     const projectId = await createProject(h);
-    const proposal = await h.tools.whales_propose_tasks.execute({
+    const proposal = await h.tools.whales_propose_tasks.execute({ reviewOnly: true,
       projectId, conversations: [{ key: "qa", title: "测试" }], items: [{ key: "T1", title: "回归", suggestedOwner: "qa" }]
     }, { agent: { id: "session-a" } });
     const first = await h.call("POST", `/agent-whales/api/proposals/${proposal.proposalId}/confirm`, { leadSessionId: "session-a", version: proposal.version, requestId: "f-1" });
@@ -5183,11 +5183,37 @@ describe("需求主线 P1：requirementId 贯穿", () => {
     assert.equal(cross.body.code, 40401, "别的项目的需求不能认领：" + JSON.stringify(cross.body));
   });
 
+  test("项目任务无需点击确认，返回归属和依赖，负责人按版本回报进度", async () => {
+    const { h, projectId } = await setup();
+    await h.call("POST", `${base}/projects/${projectId}/members`, { sessionId: "session-b" });
+    const tool = h.tools.whales_propose_tasks;
+    const input = { sourceMessageId: "start-now", items: [
+      { key: "test", title: "验收", blockedByKeys: ["build"], suggestedOwner: "session-b" },
+      { key: "build", title: "实现" }
+    ] };
+    const result = await tool.execute(input, asA);
+    assert.deepEqual(result.created.map(row => row.ownerSessionId), ["session-a", "session-b"]);
+    assert.doesNotMatch(tool.output.render(input, result)[0].text, /等待用户确认/);
+    const [one, two] = result.created;
+    const read = async () => (await h.call("GET", `${base}/tasks?projectId=${projectId}`)).body.data.tasks;
+    assert.deepEqual((await read()).find(t => t.taskId === two.taskId).blockedBy, [one.taskId]);
+    const report = h.tools.whales_task_report;
+    const draft = { taskId: one.taskId, expectedRevision: one.revision, status: "draft", summary: "接口完成", percent: 42 };
+    await report.execute(draft, asA);
+    assert.equal((await read()).find(t => t.taskId === one.taskId).progress.percent, 42);
+    assert.equal((await report.execute(draft, asA)).alreadyReported, true);
+    await assert.rejects(report.execute({ ...draft, percent: 21 }, asA), /revision conflict/);
+    await report.execute({ taskId: one.taskId, expectedRevision: one.revision + 1, status: "done" }, asA);
+    const tasks = await read();
+    assert.equal(tasks.find(t => t.taskId === one.taskId).progress.percent, 100);
+    assert.equal(tasks.find(t => t.taskId === two.taskId).ready, true);
+  });
+
   test("手动独立任务与明确独立的提案均不建需求、不计入未归类；不接受冲突归属", async () => {
     const { h, projectId } = await setup();
     const task = await h.call("POST", `${base}/tasks`, { projectId, subject: "查日志", standalone: true });
     assert.equal(task.body.data.task.standalone, true);
-    const input = { standalone: true, items: [{ key: "check", title: "检查环境" }] };
+    const input = { standalone: true, sourceMessageId: "independent-check", items: [{ key: "check", title: "检查环境" }] };
     const submitted = await h.tools.whales_propose_tasks.execute(input, asA);
     assert.equal(submitted.standalone, true);
     assert.equal(submitted.requirementId, undefined);
@@ -5208,7 +5234,7 @@ describe("需求主线 P1：requirementId 贯穿", () => {
   test("项目主对话缺省使用当前项目；多需求不猜测，也不覆盖已提交的提案", async () => {
     const { h, projectId } = await setup();
     const first = await newReq(h, projectId, { title: "登录" });
-    const input = { items: [{ key: "web", title: "登录表单" }] };
+    const input = { reviewOnly: true, items: [{ key: "web", title: "登录表单" }] };
     const p = await h.tools.whales_propose_tasks.execute(input, asA);
     assert.equal(p.requirementId, first.reqId);
     await newReq(h, projectId, { title: "导出" });
@@ -5304,7 +5330,7 @@ describe("需求主线 P1：requirementId 贯穿", () => {
 
   test("提案确认时需求已被改到别处不存在：任务建不出来并如实报失败，不悄悄落到未归类", async () => {
     const { h, projectId } = await setup();
-    const proposal = await h.tools.whales_propose_tasks.execute({ projectId, items: [{ key: "T1", title: "x" }] }, asA);
+    const proposal = await h.tools.whales_propose_tasks.execute({ reviewOnly: true, projectId, items: [{ key: "T1", title: "x" }] }, asA);
     // 直接抹掉 projects.json 里的需求表，模拟需求在确认前被清掉
     const file = join(h.dir, "projects.json");
     const store = JSON.parse(readFileSync(file, "utf8"));

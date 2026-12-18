@@ -127,7 +127,7 @@ function canvasFetch(target) {
   if (target === "/projects/p1") return ok({ project });
   if (target === "/projects/p1/mcp-links") return ok({ projectId: "p1", available: [], links: [], members: [], mainSessionId: "m" });
   if (target.startsWith("/tasks?projectId=")) return ok({ source: "project", projectId: "p1", tasks: [
-    { taskId: "t1", subject: "上游", ownerSessionId: "a", status: "pending", blockedBy: [] },
+    { taskId: "t1", subject: "上游", ownerSessionId: "a", status: "pending", revision: 3, blockedBy: [] },
     { taskId: "t2", subject: "下游", ownerSessionId: "b", status: "pending", blockedBy: ["t1"] }
   ] });
   if (target === "/sessions") return ok({ source: "host", sessions: [] });
@@ -170,7 +170,9 @@ test("新画布接线：ReactFlow 收到派生节点与类型化边；依赖模�
     assert.equal(typeof flowProps.edgeTypes.whaleFlowOrtho, "function");
     assert.equal(typeof flowProps.edgeTypes.teamTalk, "function");
     const kinds = flowProps.edges.map((edge) => edge.data.kind).sort();
-    assert.deepEqual(kinds, ["dependency", "flow", "relay"], "t2 等 t1 → a→b 依赖实线；a↔m 互发虚线");
+    assert.deepEqual(flowProps.edges.filter(edge => edge.data.kind === "task-owner").map(e => [e.source, e.target]), [["a", "task:t1"], ["b", "task:t2"]]);
+    assert.equal(flowProps.nodes.find(n => n.id === "task:t2").data.el.props["data-state"], "blocked");
+    assert.deepEqual(kinds, ["dependency", "flow", "relay", "task-owner", "task-owner"], "t2 等 t1 → a→b 依赖实线；a↔m 互发虚线");
 
     assert.ok(ids.includes("note-1"), "普通便签必须出现在画布上");
     const connectSteps = () => flowProps.onConnect({ source: "flow:main:chk", target: "flow:main:map" });
@@ -201,10 +203,17 @@ test("新画布接线：ReactFlow 收到派生节点与类型化边；依赖模�
     assert.ok(depCall, "依赖模式必须 POST /dependencies");
     assert.deepEqual(JSON.parse(depCall.init.body), { from: "a", to: "b", action: "add" });
 
+    flowProps.onConnect({ source: "task:t1", target: "b" });
+    await view.settle();
+    const assign = JSON.parse(calls.find(call => call.target === "/tasks/t1/commands").init.body);
+    assert.equal(assign.action, "assign");
+    assert.equal(assign.owner, "b");
+    assert.equal(assign.expectedRevision, 3);
+
     // 线型图例五行
     const legendRows = [];
     collect(view.tree, legendRows, (node) => node.props.className === "daw-wb-legend-row");
-    assert.deepEqual(legendRows.map((row) => row.props["data-kind"]), ["dependency", "relay", "context", "flow"], "图例里不再有 MCP 约束线");
+    assert.deepEqual(legendRows.map((row) => row.props["data-kind"]), ["dependency", "relay", "context", "flow", "task"], "图例里不再有 MCP 约束线");
   } finally {
     if (original === undefined) delete globalThis.fetch;
     else globalThis.fetch = original;

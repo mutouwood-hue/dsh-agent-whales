@@ -227,6 +227,39 @@ async function waitFor(check, label, timeoutMs = 3_000) {
 }
 
 describe("P1–P3 host public-path integration", () => {
+	test("旧任务从 not-completed 到认领完工、独立评审和合并，全程不需要画布操作", async t => {
+		const h = createHarness(t);
+		const projectId = await createProject(h);
+		await addMember(h, projectId);
+		const { root, repo } = await createRepository(t);
+		const { taskId, revision, ownerSessionId } = await createTask(h, projectId, {
+			subject: "老任务未分配", kind: "build", writeScopes: ["src/**"]
+		});
+		assert.equal(ownerSessionId, null);
+		const run = (action, options, caller = MAIN_SESSION) => h.tools.whales_task_integrate.execute({
+			taskId, action, expectedRevision: revision, options
+		}, asSession(caller));
+		const worktreePath = join(root, "legacy");
+		assert.equal((await run("prepare", { repoRoot: repo, baseBranch: "main", worktreePath })).ok, true);
+		const tip = await commitFile(worktreePath, "src/legacy.js", "export const legacy = true;\n", "fix: legacy");
+		const blocked = await run("merge");
+		assert.equal(blocked.reason, "not-completed");
+		assert.match(blocked.nextStep, /whales_task_report/);
+		const reported = await h.tools.whales_task_report.execute({
+			taskId, expectedRevision: revision, status: "done", summary: "已完成并验证", commitTip: tip
+		}, asSession(MAIN_SESSION));
+		assert.equal(reported.claimed, true);
+		assert.equal(reported.task.ownerSessionId, MAIN_SESSION);
+		assert.equal(reported.task.revision, revision + 1);
+		assert.equal((await run("merge")).reason, "no-review");
+		const options = { review: { reviewerSessionId: MEMBER_SESSION, status: "clean", merge: "merge", reviewedCommit: tip, findings: ["核对通过"] } };
+		await assert.rejects(run("review", options), /cannot submit the independent review/);
+		assert.equal((await run("review", options, MEMBER_SESSION)).ok, true);
+		const merged = await run("merge");
+		assert.equal(merged.ok, true, merged.message);
+		assert.match(readFileSync(join(repo, "src/legacy.js"), "utf8"), /legacy = true/);
+	});
+
 	test("whales_task_integrate 在真实 git 仓库完成 prepare/status/review/merge，并拒绝 agent 自验", async (t) => {
 		const h = createHarness(t);
 		const projectId = await createProject(h);

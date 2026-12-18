@@ -29,14 +29,12 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 `whales_propose_tasks` 提交**结构化提案**（object，lossless JSON）：
 
 - `items[]`：`key`（提案内唯一）、`title`、`description?`、`blockedByKeys?`（引用同提案内的 key）、
-  `suggestedOwner?`（只是建议——确认时不写归属）、`expectedOutput?`、`writeScopes?`（写入范围声明）、
+  `suggestedOwner?`（项目成员 sessionId 或新对话 key，省略默认主对话）、`expectedOutput?`、`writeScopes?`（写入范围声明）、
   `worktree?` / `execRoot?`（可选落点）。任务没写 `writeScopes` 时继承提案级声明。
 - `leadSessionId` 可省略：身份以执行上下文为准，冒充会被拒。
 - 宿主校验：key 重复、`blockedByKeys` 不存在、成环——整份拒收，不是部分接受。
-- **新版本覆盖旧版本**：旧提案的确认入口随之失效；同一批待确认任务有变动时交新版，别追加。
-
-提案是**请求**，不是事实：任务要等人在画布上确认才落项目表。确认后按拓扑序逐项创建，
-`key → 真实 taskId`。
+- 项目任务直接落到画布。按返回的 `taskId`、`revision` 和依赖，本轮立即推进，不让用户点确认或回复继续。自己负责的任务开工和阶段变化时用 `whales_task_report` 报 `draft`，能量化时带 `percent`（0–99），做完报 `done`。分给其他成员的任务就绪后用 `whales_visit_send` 发送任务 ID 和范围，指派不代表已送达。
+- 用户明确要求先审清单时才传 `reviewOnly: true`。外部事件候选及非项目宿主板沿用提案确认。
 
 ## 2. 盯进度：证据分级，别把中间态填成绿
 
@@ -50,7 +48,8 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 ### 2.1 执行器怎么读任务、怎么上报
 
 - 接到派发后先用 `whales_task_read(action="list")` 找自己的任务，再 `action="get"` 读完整描述、验收产出、写入范围、依赖和落点；不要只凭派发消息里的标题猜范围。
-- 完成后用 `whales_task_report` 上报，必须带当前 `expectedRevision`；CAS 冲突先重读再报，不强行覆盖。
+- 完成后用 `whales_task_report` 上报，带当前 `expectedRevision`。主对话实际承担的普通旧任务未分配时，直接报进度或完工会同时认领，不必请用户点画布。已有负责人时由负责人回报。
+- 同一执行者的连续进度允许自动重试。看到 `pending` 时插件会在运行期间补报，继续已授权的独立开发和测试。遇到真实改派、返工或改稿，重读任务核对范围。看到 `not-completed` 先核对实际产出和回报，确认完工已保存后继续独立评审及集成。不要重复建卡、代报他人完工或因画布同步中断其他工作。
 - `done` / `draft` 可写；`handed_back` / `human_action` 只能发起，不能自己关回 `done`。
 - 有 Git 提交时把 `commitTip` 一起报上，便于后续 review / merge gate 绑定 exact tip。
 
@@ -138,7 +137,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 ## 6. 明确不做（别做，也别承诺）
 
 - **不创建 / 不归档项目**，不删画布节点，不改别人的对话简报。
-- **不代替用户确认提案**：提案的价值就在于人看过。
+- 用户要求先审清单时，保留人工确认。
 - **不自动发消息代替用户行事**：串门是你以 agent 身份说话，来源会如实标 `agent-message`。
 - 执行器 preset（新会话用 `dsh-agent-whales-worker-v2`，旧名 `dsh-agent-whales-worker` 仅兼容历史会话）是**执行 Session 专用**，不供手动选择；
   用户自己的会话仍用官方 `standard`。
@@ -148,7 +147,7 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 ```
 读简报(whales_brief_read) → 弄清目标与约束
    ↓
-派活：whales_propose_tasks（结构化、带依赖与写入范围）→ 等人在画布确认
+派活：whales_propose_tasks（结构化、带依赖与写入范围）→ 直接建卡并继续
    ↓
 执行：whales_task_read 读任务 → whales_task_integrate 准备 worktree → 动手 → whales_task_report 上报
    ↓
