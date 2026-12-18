@@ -417,14 +417,15 @@ describe("whales_visit_read(trace:true)：读取路径", () => {
 });
 
 describe("whales_visit_read(trace:true)：入参与访问闸", () => {
-	test("turns 默认 2、范围 1..20，字符串/小数/越界一律拒绝", async () => {
+	test("turns 为 0 时使用默认 2、范围 1..20，字符串/小数/越界一律拒绝", async () => {
 		const dir = isolatedStore("args");
 		try {
 			const registered = mountTraceHost({ query: { readSession: async () => ({ events: finishedEvents() }) } });
 			const tool = traceOf(registered);
 			await assert.rejects(() => tool.execute({ sessionId: "s1", turns: "3" }, { agent: { id: "caller" } }), /1 到 20 的整数/);
 			await assert.rejects(() => tool.execute({ sessionId: "s1", turns: 1.5 }, { agent: { id: "caller" } }), /1 到 20 的整数/);
-			await assert.rejects(() => tool.execute({ sessionId: "s1", turns: 0 }, { agent: { id: "caller" } }), /1 到 20 的整数/);
+			assert.deepEqual(await tool.execute({ sessionId: "s1", turns: 0 }, { agent: { id: "caller" } }),
+				await tool.execute({ sessionId: "s1" }, { agent: { id: "caller" } }));
 			await assert.rejects(() => tool.execute({ sessionId: "s1", turns: 21 }, { agent: { id: "caller" } }), /1 到 20 的整数/);
 			await assert.rejects(() => tool.execute({ sessionId: "  " }, { agent: { id: "caller" } }), /不能为空/);
 			await assert.rejects(() => tool.execute({}, { agent: { id: "caller" } }), /不能为空/);

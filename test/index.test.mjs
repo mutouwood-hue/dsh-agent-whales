@@ -1280,6 +1280,15 @@ test("宿主采集：脏 exec 不写入活动表，next() 始终被放行", () =
   }
   assert.equal(released, dirty.length, "waterfall 必须始终放行原始调用");
 
+  for (const [input, expected] of [
+    [{ owner: "worker", unowned: false }, { owner: "worker" }],
+    [{ owner: "", unowned: true, status: "", limit: 0 }, { unowned: true }],
+    [{ owner: "worker", unowned: true, limit: 2 }, { owner: "worker", limit: 2 }]
+  ]) {
+    const exec = { name: "team_task_list", arguments: Object.freeze(input) };
+    listeners["tools/execute"](exec, () => assert.deepEqual(exec.arguments, expected));
+  }
+
   for (const exec of [null, {}, { agent: { id: 42 } }]) {
     assert.doesNotThrow(() => listeners["tools/result"](exec));
   }

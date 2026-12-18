@@ -22,6 +22,8 @@ description: dsh-agent-whales 的项目协作协议手册——在一个鲸鱼�
 ## 1. 先确定需求，再按需拆分任务
 
 - 问答、临时查询、改错字等直接处理，不要求先建需求或提案。
+- 用 `whales_requirement` 的 `search` 加 `query` 搜索当前项目。未命中时先核对 `candidates`，避免重复创建。需求 ID 可写 `reqId` 或 `requirementId`，传一个即可。执行任务时优先按 `taskId` 读 `basis_get`，只有需求 ID 时可传 `reqId`。若返回 `confirmed: false`，仅在已有授权范围内继续，不能将工作稿当作确认稿。
+- 查团队任务时，指定负责人用 `owner`，查未分配任务只传 `unowned: true`。查画布任务用 `whales_task_read`。
 - 新功能先用 `whales_requirement` 的 `list` 和 `get` 查找已有需求。同一功能的讨论、细节修改、PRD、技术方案和设计沿用原 `reqId`。确实是新功能再用 `title` 和 `goal` 创建。
 - 只讨论方案时不派活。用户要求实现且可以独立完成时直接做。没有稿件的简单需求无需先写 PRD、画设计或创建任务。已有确认稿时按该版本开发。
 - 需要分工时由项目主对话在提案中传 `projectId` 和 `requirementId`。归属不清先问用户，不能默认选其中一个。只有用户明确要求独立派活时才用 `standalone: true`，省略 `requirementId`。

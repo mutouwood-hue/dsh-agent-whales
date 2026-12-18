@@ -732,7 +732,7 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		const actor = { id: "session-new", status: "running", session: { id: "session-new", events: [] }, followup: (message) => delivered.push(message.content[0].text) };
 		agents.set(actor.id, actor);
 		await post(project + "/members", { sessionId: actor.id });
-		const proposal = await tools.get("whales_propose_tasks").execute({ projectId, items: [{ key: "dev", title: "实现补交", description: "实现并验证该任务" }] }, { agent: { id: "session-a" } });
+		const proposal = await tools.get("whales_propose_tasks").execute({ projectId, reqId, items: [{ key: "dev", title: "实现补交", description: "实现并验证该任务" }] }, { agent: { id: "session-a" } });
 		const confirmed = await post("/proposals/" + proposal.proposalId + "/confirm", { leadSessionId: "session-a", version: proposal.version, requestId: "accept" });
 		const taskId = confirmed.created[0].taskId;
 		await post("/tasks/" + taskId + "/commands", { projectId, action: "assign", owner: actor.id, expectedRevision: 1, requestId: "owner" });
@@ -752,6 +752,15 @@ test("confirmed PRD, technical note and board reach a resumed conversation and a
 		for (const marker of [...markers, "实现并验证该任务"]) assert.ok(delivered[0].includes(marker), delivered[0]);
 		assert.doesNotMatch(delivered[0], /新版规则/);
 		assert.match(await modelContext("session-a", []), /新版规则 V2/);
+		const list = filters => tools.get("whales_task_read").execute({ action: "search", projectId, reqId, query: "补交", ...filters }, { agent: actor });
+		assert.deepEqual((await list({ owner: actor.id, unowned: false })).tasks.map(row => row.taskId), [taskId]);
+		assert.deepEqual((await list({ owner: "", unowned: true })).tasks, []);
+		await assert.rejects(list({ projectId: "other" }), /40703/);
+		const byReq = { action: "basis_get", requirementId: reqId, taskId: "", source: "" };
+		assert.equal((await reader.execute(byReq, { agent: actor })).version, 1);
+		assert.equal((await reader.execute(byReq, { agent: { id: "session-a" } })).version, 2);
+		await assert.rejects(reader.execute({ ...read, reqId: "req-other" }, { agent: actor }), /40000/);
+		await assert.rejects(reader.execute(read, { agent: { id: "session-a" } }), /40301/);
 		const frozen = await reader.execute(read, { agent: actor });
 		assert.equal(frozen.version, 1);
 		assert.ok(frozen.documents.some((doc) => doc.markdown === markers[1]));

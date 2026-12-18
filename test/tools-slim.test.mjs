@@ -133,6 +133,38 @@ test("文档防漂移：随包 skill、README 里点名的 whales_* 工具必须
 
 // ── whales_requirement ──────────────────────────────────────────────────────
 
+test("需求工具兼容完整空模板、别名和查询回退，不越权、不重复写入", async () => {
+  await withApp({}, async ({ app, projectId, as }) => {
+    const run = args => app.tools.whales_requirement.execute(Object.freeze(args), as("session-a"));
+    const { requirement } = await run({ action: "create", title: "采购", goal: "处理 PR", acceptance: ["校验订单"] });
+    const { reqId } = requirement;
+    await run({ action: "create", title: "报销" });
+    const padded = { projectId, reqId, title: "", goal: "", acceptance: [], prd: { markdown: "", file: "", url: "" },
+      taskId: "", source: "", offset: 0, expectedRevision: 0, report: {} };
+    assert.deepEqual((await run({ ...padded, action: "get" })).requirement, requirement);
+    const draft = await run({ ...padded, action: "basis_get" });
+    assert.equal(draft.confirmed, false);
+    assert.deepEqual(draft.requirement, requirement);
+    assert.equal((await run({ action: "search", keyword: "pr" })).requirements[0].reqId, reqId);
+    assert.equal((await run({ action: "get", reqId: "req-missing", query: "订单" })).requirement.reqId, reqId);
+    assert.equal((await run({ action: "search", query: "xyz" })).candidates.length, 2);
+    assert.equal((await run({ action: "get", requirementId: reqId })).requirement.title, "采购");
+    await assert.rejects(run({ action: "get", reqId, requirementId: "other" }), /不一致/);
+    await assert.rejects(run({ action: "list", projectId: "other" }), /40703/);
+    const edited = await run({ ...padded, action: "update", requirementId: reqId, expectedRevision: requirement.revision, goal: "新版" });
+    assert.deepEqual(edited.requirement.acceptance, requirement.acceptance);
+    assert.equal((await run({ action: "list" })).total, 2);
+    for (const name of ["requirement", "propose_tasks", "flow_draw", "prototype_draw", "design_write", "design_read", "task_read"]) {
+      const fields = app.tools["whales_" + name].parameters.properties;
+      assert.ok(fields.reqId && fields.requirementId, name);
+    }
+    const design = app.tools.whales_design_read;
+    assert.deepEqual(await design.execute({ action: "list", reqId, projectId }, as("session-a")),
+      await design.execute({ what: "list", requirementId: reqId }, as("session-a")));
+    await assert.rejects(app.tools.whales_experience.execute({ action: "typo" }, as("session-a")), /40000/);
+  });
+});
+
 test("whales_requirement：list / get / create / update 的正常路径；create 的 Composer 是调用者；输出 lossless", async () => {
   await withApp({}, async ({ app, projectId, as }) => {
     const tool = app.tools.whales_requirement;
@@ -251,17 +283,16 @@ test("whales_canvas_inspect：projectId 可省略（= 调用者所在项目，�
 
 // ── whales_visit_read：trace 选项 ───────────────────────────────────────────
 
-test("whales_visit_read：trace=true 走回合轨迹（原 trace 工具）；turns 只配 trace、limit 只配文字行，混用明确报错；默认形状不变", async () => {
+test("whales_visit_read：兼容两种分页参数同时出现，仅显式 trace=true 读取轨迹", async () => {
   await withApp({}, async ({ app, as }) => {
     const tool = app.tools.whales_visit_read;
-    assert.equal(tool.parameters.properties.trace.type, "boolean");
-    assert.equal(tool.parameters.properties.turns.type, "number");
-    await assert.rejects(() => tool.execute({ sessionId: "session-b", turns: 3 }, as("session-a")), /turns 只在 trace=true 时有效/);
-    await assert.rejects(() => tool.execute({ sessionId: "session-b", trace: true, limit: 5 }, as("session-a")), /limit 只用于文字行/);
+    const read = args => tool.execute({ sessionId: "session-b", ...args }, as("session-a"));
+    assert.deepEqual(await read({ turns: 3 }), await read({}));
+    assert.deepEqual(await read({ trace: true, turns: 0, limit: 5 }), await read({ trace: true, turns: 5 }));
     await assert.rejects(() => tool.execute({ sessionId: "session-b", trace: "yes" }, as("session-a")), /trace 必须是布尔值/);
     const plain = await tool.execute({ sessionId: "session-b" }, as("session-a"));
     assert.deepEqual(Object.keys(plain).sort(), ["messages", "sessionId", "total"], "不带 trace：和以前完全一样");
-    await assert.rejects(() => tool.execute({ sessionId: "session-b", trace: true, turns: 0 }, as("session-a")), /1 到 20 的整数/);
+    await assert.rejects(() => tool.execute({ sessionId: "session-b", trace: true, turns: -1 }, as("session-a")), /1 到 20 的整数/);
   });
 });
 

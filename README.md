@@ -590,6 +590,10 @@ PRD 和技术文档分别使用 `whales-prd` 和 `whales-technical-doc`。后台
 
 新确认的版本保留原文，生成验收清单时跳过背景、备选方案和待核实事项，合并重复条款并保留来源。已有版本的验收清单保持原样。
 
+需求查询支持 `reqId` 和 `requirementId`。用 `search` 加 `query` 或 `keyword` 检索当前项目，未命中时在 `candidates` 查看已有需求。用 `basis_get` 加需求 ID 定位确认稿，返回 `confirmed: false` 时只可按工作稿查阅。多个任务对应同一需求时，带上具体的 `taskId`。
+
+团队任务筛选同时收到 `owner` 和 `unowned` 时优先使用非空负责人。查询画布任务用 `whales_task_read`，筛选范围受当前会话可见权限限制。
+
 从提案或需求派出的普通任务会将任务正文和所绑定版本的资料送进接手对话。执行者用 `whales_requirement` 的 `basis_get` 读取完整资料及冻结的设计源码。再次确认后，原对话使用新版，已有任务继续使用创建时绑定的版本。
 
 需求的可测试场景和技术方案结构参考 [GitHub Spec Kit](https://github.com/github/spec-kit/tree/main/templates)，重要架构选择参考 [ADR](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions)。按需读者评审参考 [Anthropic Doc Co-Authoring](https://github.com/anthropics/skills/blob/main/skills/doc-coauthoring/SKILL.md)。
@@ -1614,7 +1618,7 @@ node _scratch/preview.mjs
 | `whales_canvas_layout` | 删。位置由人在画布上拖（HTTP `PUT /canvas` 不变） |
 | `whales_canvas_link` / `_unlink` | 删。关联线由系统建（成员入项目自动与主对话连线），人在画布上拉线 / 删线走 `POST/DELETE /projects/:id/links`（不变）。agent 要和另一个普通成员通话而没有线时，报错（`40707`）会明确告诉它「让用户在画布上连，或通过主对话转达」 |
 | `whales_visit_resume` | 并入 `whales_visit_send`：对方离线**自动唤醒**再发，输出 `resumed:true`；唤醒失败 / 唤醒后仍不在线 → 报错且一条消息也不发。**访问闸在唤醒之前**：被拦下的发送不会触发唤醒；同一会话并发发送只唤醒一次 |
-| `whales_visit_trace` | 并入 `whales_visit_read`：`trace:true` 看回合轨迹，`turns` 只配 trace、`limit` 只配文字行，混用报错 |
+| `whales_visit_trace` | 并入 `whales_visit_read`：`trace:true` 看回合轨迹，`turns` 控制回合数，省略或为 0 时兼容 `limit`。文字模式忽略 `turns` |
 | —（新增）`whales_requirement` | agent 读 / 建 / 改需求：`list`（摘要）/ `get`（含验收点全文）/ `create` / `update`（可带 `expectedRevision`）。**只能动标题 / 目标 / 验收点**；负责人、返工上限、Composer、设计版本、阶段这些字段一律拒绝，错误信息说明「只有人能设置，请让用户在需求页里改」。只读写调用者所在项目的需求；虚拟的「未归类」读不到也改不了 |
 
 保留的 12 个：`whales_brief_read` / `_write`、`whales_canvas_inspect`、`whales_e2e_report`、`whales_flow_draw` / `_read`、`whales_propose_tasks`、`whales_prototype_draw`、`whales_requirement`、`whales_visit_list` / `_read` / `_send`。
