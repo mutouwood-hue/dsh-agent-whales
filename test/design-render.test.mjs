@@ -101,3 +101,26 @@ test("外框尺寸通过现有画布位置表持久化，后续移动保留尺�
 	const body = JSON.parse(calls[0].init.body);
 	assert.deepEqual(body.nodes["board:a"], { x: 40, y: 50, w: 660, h: 420 });
 });
+
+test("聊天页收到待渲染项目时按需加载设计模块，无须先打开画布", async () => {
+	const calls = [];
+	const { plugin } = loadPlugin({
+		requireAsync: async path => {
+			assert.equal(path, "./client.design.js");
+			return { DesignComponentNode() {}, DesignArtboardNode() {}, drainDesignLive(...args) { calls.push(args); } };
+		},
+		fetch: (url, options) => {
+			if (!url.endsWith("/activity")) return { code: 200 };
+			assert.equal(options.headers["x-whales-design-live"], "1");
+			assert.equal(options.headers["x-whales-token"], "local");
+			return { controlToken: "local", designProjects: ["project-a", "project-b"], active: {} };
+		}
+	});
+	const { toolActivity, activityPoll } = plugin.__test;
+	toolActivity.apply({ controlToken: "local", active: {} });
+	activityPoll.start();
+	try {
+		await new Promise(resolve => setImmediate(resolve));
+		assert.deepEqual(calls, [["project-a", "local"], ["project-b", "local"]]);
+	} finally { activityPoll.stop(); }
+});

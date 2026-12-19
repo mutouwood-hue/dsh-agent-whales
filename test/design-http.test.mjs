@@ -561,6 +561,7 @@ test("在线画布：GET /design/live 登记 + 领请求；POST /design/live/res
 	);
 	assert.equal(unverified.render.status, "unverified", "没有在线画布不能假装渲染过");
 	assert.equal(unverified.render.visual, "unavailable");
+	assert.equal(unverified.render.reason, "no-live-canvas");
 	assert.ok(Date.now() - startedAt < 3000, "没有在线画布要立刻回 unverified，不要等满 8 秒");
 
 	// 画布页登记在线
@@ -604,6 +605,45 @@ test("在线画布：GET /design/live 登记 + 领请求；POST /design/live/res
 	assert.equal(result.render.status, "ok");
 	assert.equal(result.render.dom.nodeCount, 12);
 	assert.equal(result.render.visual, "unavailable", "即使渲染成功也要说清拿不到图");
+}));
+
+test("聊天页无需打开画布即可领取两张画板，重派后拒绝迟到回执，DOM 与图片分开送达", t => withApp(async ({ app, token, projectId }) => {
+	const heartbeat = async headers => (await fetch(app.base + "/activity", { headers: { "x-whales-design-live": "1", ...headers } })).json();
+	const poll = async capacity => (await app.call("GET", "/design/live?projectId=" + projectId + "&capacity=" + capacity, undefined, token)).body.data.requests;
+	const send = async ({ requestId, claimId }, fields) => (await app.call("POST", "/design/live/result", { requestId, claimId, ok: true, ...fields }, token)).body.data;
+	await heartbeat();
+	const writes = ["desktop", "mobile"].map(width => app.tools.whales_design_write.execute({
+		kind: "artboard", artboardId: "budget-" + width, width, sourceMessageIds: ["m1"],
+		source: 'export default function Board(){return <main>预算</main>}'
+	}, { agent: { id: "session-a" }, callId: width }));
+	for (let i = 0; i < 100; ++i) {
+		if ((await heartbeat({ "x-whales-token": token })).designProjects?.includes(projectId)) break;
+		await new Promise(resolve => setTimeout(resolve, 20));
+	}
+	assert.equal((await heartbeat()).designProjects, undefined);
+	assert.deepEqual((await heartbeat({ "x-whales-token": token })).designProjects, [projectId]);
+	const [old] = await poll(1);
+	let second;
+	for (let i = 0; i < 100 && !second; ++i) {
+		[second] = await poll(1);
+		if (!second) await new Promise(resolve => setTimeout(resolve, 20));
+	}
+	assert.notEqual(old.requestId, second.requestId);
+	assert.equal((await send(second, { phase: "dom", nodeCount: 7 })).received, true);
+	assert.deepEqual(await poll(2), []);
+	const later = Date.now() + 6500;
+	const clock = t.mock.method(Date, "now", () => later);
+	const retry = await poll(2);
+	clock.mock.restore();
+	assert.equal(retry.length, 1);
+	assert.equal(retry[0].requestId, old.requestId);
+	assert.notEqual(retry[0].claimId, old.claimId);
+	assert.equal((await send(old, { ok: false })).reason, "stale-claim");
+	assert.equal((await send(retry[0], { nodeCount: 12 })).settled, true);
+	assert.equal((await send(second, { nodeCount: 8 })).settled, true);
+	const results = await Promise.all(writes);
+	assert.deepEqual(results.map(r => r.render.dom.nodeCount).sort((a, b) => a - b), [8, 12]);
+	assert.ok(results.every(r => r.render.visual === "unavailable"));
 }));
 
 test("在线画板把缺少的 CSS 变量回传给 agent，DOM 渲染成功仍提示样式问题", () => withApp(async ({ app, token, projectId }) => {

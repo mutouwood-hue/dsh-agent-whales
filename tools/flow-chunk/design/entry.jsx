@@ -1038,130 +1038,131 @@ export function DesignChatPreview(props) {
 
 // ── 在线画布登记（让 agent 的写操作能拿到渲染回报）────────────────────────────
 
-/**
- * 画布页挂上它之后：每 4 秒 `GET /design/live?projectId=` 登记在线并领请求；
- * 领到「请渲染 X」→ 用一个隐藏沙箱渲染 → `POST /design/live/result` 回报。
- * 没有它，`whales_design_write` 只能如实回 unverified（不假装渲染过）。
- */
-export function useDesignLive(projectId, token, options) {
-	const opts = options || {};
-	useEffect(() => {
-		if (typeof projectId !== "string" || projectId === "" || typeof token !== "string" || token === "") return undefined;
-		let live = true;
-		let timer = null;
-		const hidden = document.createElement("div");
-		hidden.style.cssText = "position:fixed;left:-10000px;top:0;width:1024px;height:800px;overflow:hidden";
-		document.body.appendChild(hidden);
-		const frame = document.createElement("iframe");
-		frame.style.cssText = "width:1024px;height:800px;border:0";
-		hidden.appendChild(frame);
-		let host = null;
-		let activePackId = "";
-		async function ensureHost(packId) {
-			if (host && activePackId === packId) return;
-			host?.destroy();
-			host = null;
-			const [runtime, pack] = await Promise.all([loadRuntimeText(), loadPackText(packId)]);
-			if (!live) throw new Error("画布已关闭");
-			const next = createSandboxHost(frame, { title: "whales-design-live" });
-			host = next;
-			const info = await next.init({ runtime, styles: pack.styles, bundle: pack.bundle });
-			if (info?.ok === false || info?.timeout || info?.cancelled) {
-				next.destroy();
-				host = null;
-				throw new Error(info.error || "沙箱初始化失败");
-			}
-			activePackId = packId;
+// 聊天页和画布共享领取入口。只在有请求时创建沙箱，卸载画布不会取消已领取的工作。
+let rendering = 0;
+let claiming = false;
+async function liveJson(url, options, timeoutMs) {
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), timeoutMs);
+	try {
+		const response = await fetch(API + "/design/live" + url, { ...options, cache: "no-store", signal: controller.signal });
+		if (!response.ok) throw new Error("画布通信失败 " + response.status);
+		const body = await response.json();
+		if (body.code !== 200) throw new Error(body.msg || "回执未送达");
+		return body.data;
+	} finally { clearTimeout(timer); }
+}
+
+export async function drainDesignLive(projectId, token, opts = {}) {
+	if (!projectId || !token || claiming || rendering >= 2 || document.hidden) return;
+	claiming = true;
+	try {
+		const data = await liveJson("?projectId=" + encodeURIComponent(projectId) + "&capacity=" + (2 - rendering),
+			{ headers: { "x-whales-token": token } }, 3000);
+		for (const request of data.requests) {
+			rendering++;
+			renderLiveRequest(projectId, token, opts, request).finally(() => { rendering--; });
 		}
-		async function handleRequest(request) {
-			const target = request.target || {};
-			const kind = target.type === "artboard" ? "artboard" : "component";
-			const id = kind === "artboard" ? target.artboardId : target.name;
+	} catch { /* 下一次心跳重新领取 */ }
+	finally { claiming = false; }
+}
+
+async function renderLiveRequest(projectId, token, opts, request) {
+	async function postResult(body) {
+		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
-				invalidateEntity(projectId, kind, id);
-				const frozen = request.kind === "capture-confirmed";
-				// A frozen reference must never fall back to the mutable project.
-				const compiled = frozen ? target.snapshot : await loadCompiled(projectId, kind, id, 0, token, [], opts.packId);
-				if (compiled === null || compiled.code === "") {
-					await postResult({ requestId: request.requestId, ok: false, error: "拿不到编译产物" });
-					return;
-				}
-				if (target.sourceHash && target.sourceHash !== compiled.meta?.sourceHash) throw new Error("画板已更新，请核对最新画板");
-				const width = PAGE_WIDTH[compiled.meta?.width === "mobile" ? "mobile" : "desktop"];
-				frame.style.width = hidden.style.width = width + "px";
-				// A dedicated browsing context prevents React state and old style
-				// sheets leaking between writes or into the reference capture.
-				if (kind === "artboard" || target.capture) {
-					host?.destroy();
-					host = null;
-				}
-				await ensureHost(compiled.packId || opts.packId || "shadcn");
-				const examples = Array.isArray(compiled.meta?.examples) ? compiled.meta.examples : [];
-				const result = await host.render({
-					name: id,
-					code: compiled.code,
-					isBoard: kind === "artboard",
-					props: examples[Number(request.exampleIndex) || 0] || {},
-					dependencies: (compiled.deps || []).map((dep) => ({ name: dep.name, code: dep.code }))
-				});
-				let png;
-				if (result.ok && (frozen || target.capture)) {
-					try {
-						const shot = await host.capture(true);
-						if (shot.url.length <= 7_000_000) png = shot.url;
-					} catch { /* Keep the DOM results even when capture is unavailable. */ }
-				}
-				await postResult({
-					png, audit: result.audit,
-					requestId: request.requestId,
-					ok: result.ok !== false,
-					error: result.error || "",
-					consoleErrors: result.consoleErrors || [],
-					missingCssVariables: result.missingCssVariables || [],
-					ms: result.ms,
-					width: result.width,
-					height: result.height,
-					nodeCount: result.nodeCount,
-					textLength: result.textLength,
-					textSample: result.textSample,
-					empty: result.empty,
-					buttons: result.buttons,
-					inputs: result.inputs,
-					tables: result.tables
-				});
-			} catch (error) {
-				await postResult({ requestId: request.requestId, ok: false, error: String(error && error.message || error) });
-			}
+				return await liveJson("/result", {
+					method: "POST", headers: { "content-type": "application/json", "x-whales-token": token },
+					body: JSON.stringify({ ...body, requestId: request.requestId, claimId: request.claimId })
+				}, 2500);
+			} catch { /* 短暂断线时复用同一请求，宿主按领取凭据去重 */ }
 		}
-		async function postResult(body) {
-			try {
-				await fetch(API + "/design/live/result", {
-					method: "POST",
-					headers: { "content-type": "application/json", "x-whales-token": token },
-					body: JSON.stringify(body)
-				});
-			} catch (error) { /* 画布回报失败只影响 agent 的 render 状态，不影响人看画布 */ }
+	}
+	const hidden = document.createElement("div");
+	hidden.style.cssText = "position:fixed;left:-10000px;top:0;width:1024px;height:800px;overflow:hidden";
+	document.body.appendChild(hidden);
+	const frame = document.createElement("iframe");
+	frame.style.cssText = "width:1024px;height:800px;border:0";
+	hidden.appendChild(frame);
+	let host;
+	const target = request.target || {};
+	const kind = target.type === "artboard" ? "artboard" : "component";
+	const id = kind === "artboard" ? target.artboardId : target.name;
+	try {
+		invalidateEntity(projectId, kind, id);
+		const frozen = request.kind === "capture-confirmed";
+		// A frozen reference must never fall back to the mutable project.
+		const compiled = frozen ? target.snapshot : await loadCompiled(projectId, kind, id, 0, token, [], opts.packId);
+		if (compiled === null || compiled.code === "") {
+			await postResult({ ok: false, error: "拿不到编译产物" });
+			return;
 		}
-		async function poll() {
-			if (!live) return;
-			try {
-				const response = await fetch(API + "/design/live?projectId=" + encodeURIComponent(projectId), { headers: { "x-whales-token": token } });
-				if (response.ok) {
-					const body = await response.json();
-					const requests = body && body.data && Array.isArray(body.data.requests) ? body.data.requests : [];
-					for (const request of requests) await handleRequest(request);
-				}
-			} catch (error) { /* 下一轮再试 */ }
-			if (live) timer = setTimeout(poll, 4000);
+		if (target.sourceHash && target.sourceHash !== compiled.meta?.sourceHash) throw new Error("画板已更新，请核对最新画板");
+		const width = PAGE_WIDTH[compiled.meta?.width === "mobile" ? "mobile" : "desktop"];
+		frame.style.width = hidden.style.width = width + "px";
+		const packId = compiled.packId || opts.packId || "shadcn";
+		const [runtime, pack] = await Promise.all([loadRuntimeText(), loadPackText(packId)]);
+		host = createSandboxHost(frame, { title: "whales-design-live" });
+		const info = await host.init({ runtime, styles: pack.styles, bundle: pack.bundle });
+		if (info?.ok === false || info?.timeout || info?.cancelled) {
+			throw new Error(info.error || "沙箱初始化失败");
 		}
-		poll();
-		return () => {
-			live = false;
-			if (timer) clearTimeout(timer);
-			if (host) host.destroy();
-			hidden.remove();
+		const examples = Array.isArray(compiled.meta?.examples) ? compiled.meta.examples : [];
+		const result = await host.render({
+			name: id,
+			code: compiled.code,
+			isBoard: kind === "artboard",
+			props: examples[Number(request.exampleIndex) || 0] || {},
+			dependencies: (compiled.deps || []).map((dep) => ({ name: dep.name, code: dep.code }))
+		});
+		const report = {
+			audit: result.audit,
+			ok: result.ok !== false,
+			error: result.error || "",
+			consoleErrors: result.consoleErrors || [],
+			missingCssVariables: result.missingCssVariables || [],
+			ms: result.ms,
+			width: result.width,
+			height: result.height,
+			nodeCount: result.nodeCount,
+			textLength: result.textLength,
+			textSample: result.textSample,
+			empty: result.empty,
+			buttons: result.buttons,
+			inputs: result.inputs,
+			tables: result.tables
 		};
-	}, [projectId, token, opts.packId]);
+		if (result.ok && (frozen || target.capture)) {
+			// 先送 DOM 诊断。即使图片生成或上传较慢，也不丢失已完成的渲染。
+			if (!frozen && request.claimId) void postResult({ ...report, phase: "dom" });
+			try {
+				const shot = await host.capture(true);
+				if (shot.url.length <= 7_000_000) report.png = shot.url;
+			} catch { /* 仍然返回 DOM，不能将其视作已视觉验收 */ }
+		}
+		const receipt = await postResult(report);
+		if (!receipt && report.png && !frozen) await postResult({ ...report, png: undefined });
+	} catch (error) {
+		await postResult({ ok: false, error: String(error && error.message || error) });
+	} finally {
+		host?.destroy();
+		hidden.remove();
+	}
+}
+
+export function useDesignLive(projectId, token, options) {
+	const packId = options?.packId;
+	useEffect(() => {
+		if (!projectId || !token) return;
+		const poll = () => drainDesignLive(projectId, token, { packId });
+		poll();
+		const timer = window.setInterval(poll, 2000);
+		document.addEventListener("visibilitychange", poll);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener("visibilitychange", poll);
+		};
+	}, [projectId, token, packId]);
 }
 
 /**
